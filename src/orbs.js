@@ -2,9 +2,10 @@ import * as THREE from 'three';
 import { CONFIG } from './config.js';
 import { mediaUrl } from './media.js';
 
-// Orbes-souvenirs d'un monde-année : regroupées largement par mois, réparties
-// de façon organique, tailles variées. À l'approche : léger grossissement +
-// aperçu du souvenir à l'intérieur (image / vidéo muette / son tout doux).
+// Orbes-souvenirs : taille "objet tenu en main", regroupées largement par mois.
+// L'aperçu (photo / vidéo muette / son doux) ne s'affiche que pendant qu'une
+// orbe est agrippée (grip). Une orbe lancée vers le ciel devient un grand
+// écran ; une orbe relâchée sans lancer franc revient à sa place.
 
 function mulberry32(seed) {
   return function () {
@@ -64,7 +65,6 @@ export function layoutYearMemories(memories, seed = 7) {
   const positions = new Array(memories.length);
   const months = [...byMonth.keys()].sort((a, b) => a - b);
   for (const month of months) {
-    // Zone du mois : autour d'un arc janvier→décembre, avec du jeu organique
     const t = month / 11;
     const angle = -Math.PI * 0.75 + t * Math.PI * 1.5 + (rand() - 0.5) * 0.25;
     const radius = 5.5 + Math.sin(month * 2.1) * 1.6 + rand() * 2.5;
@@ -87,35 +87,37 @@ const glowTexture = makeGlowTexture();
 const audioIconTexture = makeAudioIconTexture();
 
 class Orb {
-  constructor(memory, position, radius) {
+  constructor(memory, homePosition, radius, audioManager, scene) {
     this.memory = memory;
-    this.position = position;
+    this.homePosition = homePosition.clone();
     this.radius = radius;
-    this.group = new THREE.Group();
-    this.group.position.copy(position);
-    this.baseScale = 1;
-    this.targetScale = 1;
+    this.audioManager = audioManager;
+    this.scene = scene;
+    this.state = 'home'; // home | held | flying | returning | inSky
+    this.velocity = new THREE.Vector3();
+    this.onApex = null;
     this.previewVideo = null;
     this.previewAudioHandle = null;
     this.photoTexture = null;
-    this.near = false;
+    this.grabbableHint = false;
+
+    this.group = new THREE.Group();
+    this.group.position.copy(homePosition);
 
     const color = memory.visited ? CONFIG.starColorVisited : CONFIG.starColorUnvisited;
 
-    // Coquille translucide
     this.shell = new THREE.Mesh(
-      new THREE.SphereGeometry(radius, 24, 16),
+      new THREE.SphereGeometry(radius, 20, 14),
       new THREE.MeshBasicMaterial({
         color,
         transparent: true,
-        opacity: 0.22,
+        opacity: 0.45,
         depthWrite: false,
         toneMapped: false,
       })
     );
     this.group.add(this.shell);
 
-    // Halo
     this.glow = new THREE.Sprite(new THREE.SpriteMaterial({
       map: glowTexture,
       color,
@@ -127,10 +129,9 @@ class Orb {
     this.glow.scale.setScalar(radius * 5);
     this.group.add(this.glow);
 
-    // Aperçu à l'intérieur (invisible tant qu'on n'est pas proche)
-    const previewSize = radius * 1.5;
+    // Aperçu flottant au-dessus de la main pendant la tenue
     this.preview = new THREE.Mesh(
-      new THREE.PlaneGeometry(previewSize, previewSize * 0.75),
+      new THREE.PlaneGeometry(CONFIG.heldPreviewWidth, CONFIG.heldPreviewWidth * 0.75),
       new THREE.MeshBasicMaterial({
         transparent: true,
         opacity: 0,
@@ -138,17 +139,99 @@ class Orb {
         depthWrite: false,
       })
     );
+    this.preview.position.y = radius + CONFIG.heldPreviewWidth * 0.5;
     this.preview.visible = false;
     this.group.add(this.preview);
+  }
 
-    // Sphère de saisie invisible un peu plus large.
-    // DoubleSide : le rayon touche aussi depuis l'intérieur de l'orbe.
-    this.hitSphere = new THREE.Mesh(
-      new THREE.SphereGeometry(Math.max(radius * 1.6, CONFIG.starHitRadius), 8, 6),
-      new THREE.MeshBasicMaterial({ visible: false, side: THREE.DoubleSide })
-    );
-    this.hitSphere.userData.orb = this;
-    this.group.add(this.hitSphere);
+  // --- Aperçu (uniquement pendant la tenue) ---
+
+  startPreview() {
+    const { memory } = this;
+    if (memory.type === 'photo') {
+      if (!this.photoTexture) {
+        this.photoTexture = new THREE.TextureLoader().load(mediaUrl(memory.url), (t) => {
+          t.colorSpace = THREE.SRGBColorSpace;
+        });
+      }
+      this.preview.material.map = this.photoTexture;
+    } else if (memory.type === 'video') {
+      const video = document.createElement('video');
+      video.crossOrigin = 'anonymous';
+      video.src = mediaUrl(memory.url);
+      video.loop = true;
+      video.muted = true; // aperçu muet : autoplay toujours autorisé
+      video.playsInline = true;
+      video.play().catch(() => {});
+      this.previewVideo = video;
+      const texture = new THREE.VideoTexture(video);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      this.preview.material.map = texture;
+    } else {
+      this.preview.material.map = audioIconTexture;
+      this.previewAudioHandle = this.audioManager.playLoop(
+        mediaUrl(this.memory.url), CONFIG.audioPreviewGain
+      );
+    }
+    this.preview.material.needsUpdate = true;
+    this.preview.visible = true;
+  }
+
+  stopPreview() {
+    if (this.previewVideo) {
+      this.previewVideo.pause();
+      this.previewVideo.src = '';
+      this.preview.material.map?.dispose();
+      this.previewVideo = null;
+    }
+    if (this.previewAudioHandle) {
+      this.previewAudioHandle.stop();
+      this.previewAudioHandle = null;
+    }
+    this.preview.material.map = null;
+    this.preview.material.opacity = 0;
+    this.preview.visible = false;
+  }
+
+  // --- Cycle de vie de la saisie ---
+
+  /** Attache l'orbe à la main (l'objet grip de la manette). */
+  grabBy(gripObject) {
+    this.state = 'held';
+    this.setVisited();
+    gripObject.attach(this.group);
+    this.startPreview();
+  }
+
+  /** Relâchée avec un lancer franc : arc montant puis transformation (onApex). */
+  launch(velocity, onApex) {
+    this.scene.attach(this.group);
+    this.state = 'flying';
+    this.velocity.copy(velocity);
+    this.onApex = onApex;
+    this.stopPreview();
+  }
+
+  /** Relâchée sans lancer franc : elle revient doucement à sa place. */
+  returnHome() {
+    this.scene.attach(this.group);
+    this.state = 'returning';
+    this.stopPreview();
+  }
+
+  /** Cachée pendant que son souvenir est à l'écran ciel. */
+  hideInSky() {
+    this.state = 'inSky';
+    this.group.visible = false;
+    this.group.position.copy(this.homePosition);
+  }
+
+  /** L'écran ciel a été remplacé : l'orbe réapparaît chez elle. */
+  reappear() {
+    if (this.state !== 'inSky') return;
+    this.state = 'home';
+    this.group.visible = true;
+    this.group.scale.setScalar(0.01);
   }
 
   setVisited() {
@@ -157,125 +240,75 @@ class Orb {
     this.glow.material.color.set(CONFIG.starColorVisited);
   }
 
-  _ensurePreviewContent(audioManager) {
-    const { memory } = this;
-    if (memory.type === 'photo') {
-      if (!this.photoTexture) {
-        this.photoTexture = new THREE.TextureLoader().load(mediaUrl(memory.url), (t) => {
-          t.colorSpace = THREE.SRGBColorSpace;
-        });
-        this.preview.material.map = this.photoTexture;
-        this.preview.material.needsUpdate = true;
-      }
-    } else if (memory.type === 'video') {
-      if (!this.previewVideo) {
-        const video = document.createElement('video');
-        video.crossOrigin = 'anonymous';
-        video.src = mediaUrl(memory.url);
-        video.loop = true;
-        video.muted = true;           // aperçu muet : autoplay toujours autorisé
-        video.playsInline = true;
-        video.play().catch(() => {});
-        this.previewVideo = video;
-        const texture = new THREE.VideoTexture(video);
-        texture.colorSpace = THREE.SRGBColorSpace;
-        this.preview.material.map = texture;
-        this.preview.material.needsUpdate = true;
-      }
-    } else {
-      if (!this.preview.material.map) {
-        this.preview.material.map = audioIconTexture;
-        this.preview.material.needsUpdate = true;
-      }
-      if (!this.previewAudioHandle) {
-        // Le son commence tout doucement dès qu'on s'approche
-        this.previewAudioHandle = audioManager.playLoop(mediaUrl(memory.url), CONFIG.audioPreviewGain);
-      }
-    }
+  worldPosition(target = new THREE.Vector3()) {
+    return this.group.getWorldPosition(target);
   }
 
-  _releasePreviewContent() {
-    if (this.previewVideo) {
-      this.previewVideo.pause();
-      this.previewVideo.src = '';
-      this.preview.material.map?.dispose();
-      this.preview.material.map = null;
-      this.previewVideo = null;
-    }
-    if (this.previewAudioHandle) {
-      this.previewAudioHandle.stop();
-      this.previewAudioHandle = null;
-    }
-  }
+  update(dt, camera) {
+    // Échelle : léger surlignage quand une main est à portée, normale sinon
+    const targetScale =
+      this.state === 'held' ? 1.15 : this.grabbableHint && this.state === 'home' ? 1.25 : 1;
+    const s = this.group.scale.x + (targetScale - this.group.scale.x) * Math.min(1, dt * 8);
+    this.group.scale.setScalar(s);
 
-  update(dt, headPosition, camera, audioManager, holdingThis) {
-    const distance = headPosition.distanceTo(this.position);
-    const near = distance < CONFIG.previewDistance;
-
-    if (near && !this.near) this._ensurePreviewContent(audioManager);
-    if (!near && this.near) this._releasePreviewContent();
-    this.near = near;
-
-    // Grossissement doux à l'approche (plus marqué si saisie en cours)
-    this.targetScale = holdingThis ? 1.45 : near ? 1.22 : 1;
-    const current = this.group.scale.x;
-    const next = current + (this.targetScale - current) * Math.min(1, dt * 6);
-    this.group.scale.setScalar(next);
-
-    // Aperçu : fondu + billboard vers l'utilisateur
-    // (masqué pendant la saisie : l'écran de lecture prend le relais)
-    const targetOpacity = near && !holdingThis ? 0.95 : 0;
-    const opacity = this.preview.material.opacity;
-    this.preview.material.opacity = opacity + (targetOpacity - opacity) * Math.min(1, dt * 5);
-    this.preview.visible = this.preview.material.opacity > 0.02;
-    if (this.preview.visible) {
+    if (this.state === 'held') {
+      const opacity = this.preview.material.opacity;
+      this.preview.material.opacity = opacity + (0.97 - opacity) * Math.min(1, dt * 6);
+      // billboard de l'aperçu vers la tête (lookAt attend des coordonnées monde)
       this.preview.lookAt(camera.getWorldPosition(new THREE.Vector3()));
-      // La coquille s'efface un peu pour laisser voir l'aperçu
-      this.shell.material.opacity = 0.1;
-    } else {
-      this.shell.material.opacity = 0.22;
-    }
-
-    // Volume de l'aperçu audio proportionnel à la proximité ; coupé pendant
-    // la saisie (la lecture pleine prend le relais)
-    if (this.previewAudioHandle) {
-      const closeness = 1 - Math.min(1, distance / CONFIG.previewDistance);
-      this.previewAudioHandle.setGain(holdingThis ? 0 : CONFIG.audioPreviewGain * closeness);
+    } else if (this.state === 'flying') {
+      this.velocity.y -= CONFIG.throwGravity * dt;
+      this.group.position.addScaledVector(this.velocity, dt);
+      this.group.rotation.y += dt * 4;
+      if (this.velocity.y <= 0) {
+        // Apex : le souvenir part à l'écran ciel
+        const apex = this.group.position.clone();
+        this.onApex?.(this, apex);
+        this.onApex = null;
+        this.hideInSky();
+      }
+    } else if (this.state === 'returning') {
+      const toHome = this.homePosition.clone().sub(this.group.position);
+      const step = Math.min(1, dt * 3);
+      if (toHome.length() < 0.03) {
+        this.group.position.copy(this.homePosition);
+        this.state = 'home';
+      } else {
+        this.group.position.addScaledVector(toHome, step);
+      }
     }
   }
 
   dispose() {
-    this._releasePreviewContent();
+    this.stopPreview();
     this.photoTexture?.dispose();
     this.group.traverse((obj) => {
       obj.geometry?.dispose();
-      if (obj.material && obj !== this.preview) obj.material.dispose?.();
+      obj.material?.dispose?.();
     });
-    this.preview.material.dispose();
   }
 }
 
 export class OrbField {
-  constructor(memories, positions, audioManager) {
+  constructor(memories, positions, audioManager, scene) {
     this.group = new THREE.Group();
-    this.audioManager = audioManager;
     this.orbs = [];
     const rand = mulberry32(99);
     memories.forEach((memory, i) => {
       const radius = CONFIG.orbRadiusMin + rand() * (CONFIG.orbRadiusMax - CONFIG.orbRadiusMin);
-      const orb = new Orb(memory, positions[i], radius);
+      const orb = new Orb(memory, positions[i], radius, audioManager, scene);
       this.orbs.push(orb);
       this.group.add(orb.group);
     });
-    this.hitObjects = this.orbs.map((o) => o.hitSphere);
   }
 
-  /** Orbe la plus proche d'un point (saisie à la main), dans le rayon donné. */
+  /** Orbe "chez elle" la plus proche d'un point (saisie au grip). */
   findNearPoint(point, maxDistance) {
     let best = null;
     let bestDistance = maxDistance;
     for (const orb of this.orbs) {
-      const d = point.distanceTo(orb.position) - orb.radius;
+      if (orb.state !== 'home' && orb.state !== 'returning') continue;
+      const d = point.distanceTo(orb.worldPosition()) - orb.radius;
       if (d < bestDistance) {
         bestDistance = d;
         best = orb;
@@ -284,17 +317,16 @@ export class OrbField {
     return best;
   }
 
-  /** Orbe visée par un rayon (manettes / mode desktop). */
-  pick(raycaster) {
-    const hits = raycaster.intersectObjects(this.hitObjects, false);
-    if (hits.length === 0) return null;
-    if (hits[0].distance > CONFIG.selectMaxDistance) return null;
-    return hits[0].object.userData.orb;
-  }
-
-  update(dt, headPosition, camera, heldOrb) {
+  /**
+   * @param {THREE.Vector3[]} handPoints — positions monde des mains, pour le
+   *   surlignage des orbes à portée de saisie
+   */
+  update(dt, camera, handPoints = []) {
     for (const orb of this.orbs) {
-      orb.update(dt, headPosition, camera, this.audioManager, orb === heldOrb);
+      orb.grabbableHint = handPoints.some(
+        (p) => p.distanceTo(orb.worldPosition()) - orb.radius < CONFIG.grabDistance
+      );
+      orb.update(dt, camera);
     }
   }
 

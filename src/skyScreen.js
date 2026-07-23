@@ -2,10 +2,9 @@ import * as THREE from 'three';
 import { CONFIG } from './config.js';
 import { mediaUrl } from './media.js';
 
-// Lecture immersive d'un souvenir saisi : grand écran billboard face à
-// l'utilisateur, pleine qualité et plein volume, aucun contrôle manuel.
-// Se ferme quand l'orbe est relâchée, qu'on s'éloigne, ou qu'une autre
-// orbe est saisie (géré par l'appelant via close/open).
+// Grand écran fixe dans le ciel, créé quand un souvenir est lancé.
+// Diffuse la photo/vidéo/son en pleine qualité, volume constant (ambiant).
+// Persiste jusqu'à ce qu'un nouveau souvenir lancé le remplace.
 
 function formatDate(date) {
   return date.toLocaleDateString('fr-FR', {
@@ -36,7 +35,7 @@ function makeAudioVisualCanvas(memory) {
   return canvas;
 }
 
-export class Playback {
+export class SkyScreen {
   constructor(scene, camera, audioManager) {
     this.scene = scene;
     this.camera = camera;
@@ -44,29 +43,42 @@ export class Playback {
     this.group = null;
     this.video = null;
     this.audioHandle = null;
-    this.anchor = null;
-    this.opacity = 0;
-    this.materials = [];
+    this.sourceOrb = null;   // l'orbe dont le souvenir est affiché
+    this.progress = 0;       // animation d'apparition depuis l'apex du lancer
+    this.fromPosition = null;
+    this.targetPosition = null;
   }
 
-  get isOpen() {
-    return this.group !== null;
-  }
+  /**
+   * Affiche le souvenir à l'écran ciel (remplace l'écran précédent).
+   * @param {Orb} orb — l'orbe lancée
+   * @param {THREE.Vector3} apexPosition — sommet de la trajectoire du lancer
+   */
+  showFrom(orb, apexPosition) {
+    // L'écran précédent disparaît, son orbe revient dans le monde
+    const previousOrb = this.sourceOrb;
+    this.clear();
+    previousOrb?.reappear();
+    this.sourceOrb = orb;
 
-  open(memory, orbPosition) {
-    this.close();
-    this.anchor = orbPosition.clone();
+    const memory = orb.memory;
     this.group = new THREE.Group();
-    this.opacity = 0;
-    this.materials = [];
+
+    const width = CONFIG.skyScreenWidth;
+    const height = width * 0.75;
 
     const backing = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.34, 1.1),
-      new THREE.MeshBasicMaterial({ color: 0x0a0f1e, transparent: true, opacity: 0 })
+      new THREE.PlaneGeometry(width * 1.08, height * 1.16),
+      new THREE.MeshBasicMaterial({
+        color: 0x0a0f1e,
+        transparent: true,
+        opacity: 0.94,
+        side: THREE.DoubleSide,
+        fog: false,
+      })
     );
-    backing.position.z = -0.01;
+    backing.position.z = -0.1;
     this.group.add(backing);
-    this.materials.push([backing.material, 0.92]);
 
     const url = mediaUrl(memory.url);
     let texture;
@@ -95,50 +107,57 @@ export class Playback {
     }
 
     const screen = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.2, 0.9),
-      new THREE.MeshBasicMaterial({ map: texture, transparent: true, opacity: 0, toneMapped: false })
+      new THREE.PlaneGeometry(width, height),
+      new THREE.MeshBasicMaterial({ map: texture, toneMapped: false, fog: false })
     );
-    screen.position.y = 0.05;
     this.group.add(screen);
-    this.materials.push([screen.material, 1]);
 
-    // Bandeau titre + date (information, pas une interface)
+    // Bandeau titre + date sous l'écran
     const titleCanvas = document.createElement('canvas');
     titleCanvas.width = 1024;
     titleCanvas.height = 80;
     const ctx = titleCanvas.getContext('2d');
     ctx.fillStyle = 'rgba(255,255,255,0.92)';
-    ctx.font = 'bold 42px system-ui, sans-serif';
+    ctx.font = 'bold 44px system-ui, sans-serif';
     ctx.textBaseline = 'middle';
     ctx.fillText(memory.title ?? 'Souvenir', 12, 40);
     ctx.fillStyle = 'rgba(170, 195, 235, 0.9)';
-    ctx.font = '34px system-ui, sans-serif';
+    ctx.font = '36px system-ui, sans-serif';
     ctx.textAlign = 'right';
     ctx.fillText(formatDate(memory.taken_at), 1012, 40);
     const titleTexture = new THREE.CanvasTexture(titleCanvas);
     titleTexture.colorSpace = THREE.SRGBColorSpace;
     const titleBar = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.2, 0.094),
-      new THREE.MeshBasicMaterial({ map: titleTexture, transparent: true, opacity: 0, toneMapped: false })
+      new THREE.PlaneGeometry(width, width * 0.078),
+      new THREE.MeshBasicMaterial({ map: titleTexture, transparent: true, toneMapped: false, fog: false })
     );
-    titleBar.position.y = -0.46;
+    titleBar.position.y = -(height / 2) - width * 0.055;
     this.group.add(titleBar);
-    this.materials.push([titleBar.material, 1]);
 
-    // Face à l'utilisateur, à distance de lecture
-    const head = new THREE.Vector3();
-    this.camera.getWorldPosition(head);
-    const toward = orbPosition.clone().sub(head);
-    toward.y = 0;
-    if (toward.lengthSq() < 1e-6) toward.set(0, 0, -1);
-    toward.normalize();
-    this.group.position.copy(head).addScaledVector(toward, CONFIG.panelDistance);
-    this.group.position.y = Math.min(Math.max(head.y - 0.05, 1.0), 1.8);
-    this.group.lookAt(head.x, this.group.position.y, head.z);
+    // Position cible : dans le ciel, dans la direction du lancer vue du joueur
+    const head = this.camera.getWorldPosition(new THREE.Vector3());
+    const direction = apexPosition.clone().sub(head);
+    direction.y = 0;
+    if (direction.lengthSq() < 1e-6) {
+      this.camera.getWorldDirection(direction);
+      direction.y = 0;
+    }
+    direction.normalize();
+    this.targetPosition = new THREE.Vector3(
+      head.x + direction.x * CONFIG.skyScreenDistance,
+      CONFIG.skyScreenHeight,
+      head.z + direction.z * CONFIG.skyScreenDistance
+    );
+    this.fromPosition = apexPosition.clone();
+    this.progress = 0;
+
+    this.group.position.copy(this.fromPosition);
+    this.group.scale.setScalar(0.02);
+    this.group.lookAt(head.x, head.y, head.z);
     this.scene.add(this.group);
   }
 
-  close() {
+  clear() {
     if (!this.group) return;
     if (this.video) {
       this.video.pause();
@@ -156,28 +175,20 @@ export class Playback {
     });
     this.scene.remove(this.group);
     this.group = null;
-    this.materials = [];
+    this.sourceOrb = null;
   }
 
-  /** @returns {boolean} true si la lecture a été fermée pour cause d'éloignement */
   update(dt) {
-    if (!this.group) return false;
-
-    // Fondu d'apparition
-    this.opacity = Math.min(1, this.opacity + dt * 4);
-    for (const [material, max] of this.materials) {
-      material.opacity = this.opacity * max;
+    if (!this.group) return;
+    // Montée depuis l'apex du lancer vers sa place dans le ciel, en grandissant
+    if (this.progress < 1) {
+      this.progress = Math.min(1, this.progress + dt / CONFIG.skyScreenRiseDuration);
+      const ease = 1 - Math.pow(1 - this.progress, 3);
+      this.group.position.lerpVectors(this.fromPosition, this.targetPosition, ease);
+      this.group.scale.setScalar(Math.max(0.02, ease));
+      const head = this.camera.getWorldPosition(new THREE.Vector3());
+      this.group.lookAt(head.x, head.y, head.z);
+      // une fois en place, l'écran est FIXE (il ne suit plus le joueur)
     }
-
-    const head = new THREE.Vector3();
-    this.camera.getWorldPosition(head);
-    this.group.lookAt(head.x, this.group.position.y, head.z);
-
-    const flatDistance = Math.hypot(head.x - this.anchor.x, head.z - this.anchor.z);
-    if (flatDistance > CONFIG.panelCloseDistance) {
-      this.close();
-      return true;
-    }
-    return false;
   }
 }

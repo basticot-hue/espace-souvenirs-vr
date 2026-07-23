@@ -1,144 +1,107 @@
 import * as THREE from 'three';
-import { XRHandModelFactory } from 'three/addons/webxr/XRHandModelFactory.js';
 import { CONFIG } from './config.js';
+import { createHandModel } from './handModel.js';
 
-// Saisie des orbes, mains d'abord : pincer (index + pouce) près d'une orbe la
-// saisit ; les manettes restent un repli silencieux (gâchette = pincement),
-// le navigateur bascule seul entre mains et manettes selon le suivi.
-// Les événements selectstart/selectend WebXR couvrent les deux cas.
+// Manettes rendues comme des mains stylisées.
+// Grip (gâchette latérale) = agripper l'orbe à proximité, la tenir dans le
+// poing ; au relâchement, la vitesse de la main décide : lancer franc vers le
+// haut → écran ciel, sinon l'orbe revient à sa place.
+// La gâchette avant (index) reste dédiée à la téléportation.
+
+const HISTORY_LENGTH = 6; // ~6 frames pour estimer la vitesse de lancer
 
 export class Interaction {
   /**
    * @param {THREE.WebGLRenderer} renderer
    * @param {THREE.Group} rig
    * @param {OrbField} orbField
-   * @param {(orb) => void} onGrabStart
-   * @param {() => void} onGrabEnd
+   * @param {(orb, velocity: THREE.Vector3) => void} onRelease — décide lancer/retour
    */
-  constructor(renderer, rig, orbField, onGrabStart, onGrabEnd) {
+  constructor(renderer, rig, orbField, onRelease) {
     this.orbField = orbField;
-    this.onGrabStart = onGrabStart;
-    this.onGrabEnd = onGrabEnd;
-    this.raycaster = new THREE.Raycaster();
-    this.raycaster.far = CONFIG.selectMaxDistance;
+    this.onRelease = onRelease;
     this.controllers = [];
-    this.holder = null; // contrôleur/main qui tient l'orbe en cours
-
-    const handFactory = new XRHandModelFactory();
 
     for (let i = 0; i < 2; i++) {
       const controller = renderer.xr.getController(i);
       rig.add(controller);
 
-      // Rayon + curseur : uniquement pour les manettes (pas pour les mains)
-      const line = new THREE.Line(
-        new THREE.BufferGeometry().setFromPoints([
-          new THREE.Vector3(0, 0, 0),
-          new THREE.Vector3(0, 0, -1),
-        ]),
-        new THREE.LineBasicMaterial({ color: 0x8899cc, transparent: true, opacity: 0.5 })
-      );
-      line.scale.z = 5;
-      controller.add(line);
-      const cursor = new THREE.Mesh(
-        new THREE.SphereGeometry(0.02, 8, 6),
-        new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9 })
-      );
-      cursor.visible = false;
-      controller.add(cursor);
-
       const grip = renderer.xr.getControllerGrip(i);
       rig.add(grip);
-      const handle = new THREE.Mesh(
-        new THREE.ConeGeometry(0.02, 0.08, 12),
-        new THREE.MeshBasicMaterial({ color: 0x3a4a6a })
-      );
-      handle.rotation.x = -Math.PI / 2;
-      grip.add(handle);
 
-      // Mains suivies (le modèle ne s'affiche que quand le suivi est actif)
-      const hand = renderer.xr.getHand(i);
-      hand.add(handFactory.createHandModel(hand, 'mesh'));
-      rig.add(hand);
+      const entry = {
+        controller,
+        grip,
+        hand: null,          // modèle de main, créé quand la latéralité est connue
+        heldOrb: null,
+        history: [],         // { position, time } pour la vitesse de lancer
+      };
 
       controller.addEventListener('connected', (event) => {
-        controller.userData.isHand = !!event.data?.hand;
         controller.userData.handedness = event.data?.handedness;
-        const showRay = !controller.userData.isHand;
-        line.visible = showRay;
-        handle.visible = showRay;
-      });
-      controller.addEventListener('disconnected', () => {
-        controller.userData.isHand = false;
-        controller.userData.handedness = undefined;
+        if (!entry.hand && event.data?.handedness) {
+          entry.hand = createHandModel(event.data.handedness);
+          grip.add(entry.hand.group);
+        }
       });
 
-      const entry = { controller, hand, line, cursor };
-      controller.addEventListener('selectstart', () => this._onSelectStart(entry));
-      controller.addEventListener('selectend', () => this._onSelectEnd(entry));
+      controller.addEventListener('squeezestart', () => this._onGrip(entry));
+      controller.addEventListener('squeezeend', () => this._onGripRelease(entry));
+
       this.controllers.push(entry);
     }
   }
 
-  /** Point de saisie : bout de l'index pour une main, position de la manette sinon. */
-  _grabPoint(entry) {
-    const point = new THREE.Vector3();
-    const tip = entry.hand?.joints?.['index-finger-tip'];
-    if (entry.controller.userData.isHand && tip) {
-      tip.getWorldPosition(point);
-    } else {
-      entry.controller.getWorldPosition(point);
-    }
-    return point;
+  _gripPosition(entry, target = new THREE.Vector3()) {
+    return entry.grip.getWorldPosition(target);
   }
 
-  _setRayFromController(controller) {
-    const origin = new THREE.Vector3();
-    const direction = new THREE.Vector3(0, 0, -1);
-    controller.getWorldPosition(origin);
-    direction.applyQuaternion(controller.getWorldQuaternion(new THREE.Quaternion()));
-    this.raycaster.set(origin, direction);
-  }
-
-  _onSelectStart(entry) {
-    // 1. Saisie au contact : une orbe à portée du point de pincement
-    let orb = this.orbField.findNearPoint(this._grabPoint(entry), CONFIG.grabDistance);
-    // 2. Sinon, visée au rayon (manettes surtout)
-    if (!orb) {
-      this._setRayFromController(entry.controller);
-      orb = this.orbField.pick(this.raycaster);
-    }
+  _onGrip(entry) {
+    entry.hand?.setGrip(true);
+    if (entry.heldOrb) return;
+    const orb = this.orbField.findNearPoint(this._gripPosition(entry), CONFIG.grabDistance);
     if (orb) {
-      this.holder = entry;
-      this.onGrabStart(orb);
+      // Si l'autre main la tenait, elle change simplement de main
+      for (const other of this.controllers) {
+        if (other.heldOrb === orb) other.heldOrb = null;
+      }
+      entry.heldOrb = orb;
+      orb.grabBy(entry.grip);
     }
   }
 
-  _onSelectEnd(entry) {
-    if (this.holder === entry) {
-      this.holder = null;
-      this.onGrabEnd();
-    }
+  _onGripRelease(entry) {
+    entry.hand?.setGrip(false);
+    if (!entry.heldOrb) return;
+    const orb = entry.heldOrb;
+    entry.heldOrb = null;
+    this.onRelease(orb, this._throwVelocity(entry));
   }
 
-  /** Feedback de visée des manettes (rayon raccourci + curseur sur l'orbe). */
-  update() {
+  /** Vitesse de la main estimée sur les dernières frames (repère monde). */
+  _throwVelocity(entry) {
+    const history = entry.history;
+    if (history.length < 2) return new THREE.Vector3();
+    const oldest = history[0];
+    const latest = history[history.length - 1];
+    const dt = latest.time - oldest.time;
+    if (dt <= 0) return new THREE.Vector3();
+    return latest.position.clone().sub(oldest.position).divideScalar(dt);
+  }
+
+  /** Positions monde des mains (surlignage des orbes à portée). */
+  handPoints() {
+    return this.controllers
+      .filter((entry) => entry.controller.userData.handedness)
+      .map((entry) => this._gripPosition(entry));
+  }
+
+  update(dt, elapsed) {
     for (const entry of this.controllers) {
-      const { controller, line, cursor } = entry;
-      if (!controller.visible || controller.userData.isHand) {
-        cursor.visible = false;
-        continue;
-      }
-      this._setRayFromController(controller);
-      const hits = this.raycaster.intersectObjects(this.orbField.hitObjects, false);
-      if (hits.length > 0 && hits[0].distance <= CONFIG.selectMaxDistance) {
-        line.scale.z = hits[0].distance;
-        cursor.visible = true;
-        cursor.position.set(0, 0, -hits[0].distance);
-      } else {
-        line.scale.z = 5;
-        cursor.visible = false;
-      }
+      entry.hand?.update(dt);
+      // Historique de position pour la vitesse de lancer
+      entry.history.push({ position: this._gripPosition(entry), time: elapsed });
+      if (entry.history.length > HISTORY_LENGTH) entry.history.shift();
     }
   }
 }

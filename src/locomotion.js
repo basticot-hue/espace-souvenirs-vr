@@ -82,8 +82,13 @@ export class Locomotion {
     return new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
   }
 
-  update(dt, session, rightControllerObject) {
+  /**
+   * @param {(handedness: string) => THREE.Object3D|null} getControllerObject
+   *   — objet 3D de la manette pour viser l'arc de téléportation
+   */
+  update(dt, session, getControllerObject) {
     let moving = false;
+    let teleportController = null;
     if (session) {
       for (const source of session.inputSources) {
         if (!source.gamepad || !source.handedness) continue;
@@ -95,12 +100,19 @@ export class Locomotion {
           moving = this._smoothMove(dt, stickX, stickY) || moving;
         } else if (source.handedness === 'right') {
           this._snapTurn(stickX);
-          // Bouton A (xr-standard : index 4) → téléportation
-          const buttonA = source.gamepad.buttons[4];
-          this._teleport(!!buttonA?.pressed, rightControllerObject);
+        }
+
+        // Gâchette avant (xr-standard : bouton 0) → téléportation,
+        // depuis n'importe quelle main (priorité à la droite)
+        if (source.gamepad.buttons[0]?.pressed) {
+          const object = getControllerObject?.(source.handedness);
+          if (object && (!teleportController || source.handedness === 'right')) {
+            teleportController = object;
+          }
         }
       }
     }
+    this._teleport(!!teleportController, teleportController);
     this._updateVignette(dt, moving);
   }
 

@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
+import { CONFIG } from './config.js';
 import { createWorld, WARM_PALETTE } from './world.js';
 import { generateTestMemories, mostPopulatedYear } from './testData.js';
 import { OrbField, layoutYearMemories } from './orbs.js';
-import { Playback } from './playback.js';
+import { SkyScreen } from './skyScreen.js';
 import { Interaction } from './interaction.js';
 import { Locomotion } from './locomotion.js';
 import { FallbackControls } from './fallbackControls.js';
@@ -15,9 +16,7 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.xr.enabled = true;
 document.getElementById('app').appendChild(renderer.domElement);
-document.getElementById('vr-button').appendChild(VRButton.createButton(renderer, {
-  optionalFeatures: ['hand-tracking'],
-}));
+document.getElementById('vr-button').appendChild(VRButton.createButton(renderer));
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.05, 400);
@@ -44,44 +43,40 @@ const year = mostPopulatedYear(memories);
 const yearMemories = memories.filter((m) => m.taken_at.getFullYear() === year);
 const world = createWorld(scene, WARM_PALETTE, year);
 const positions = layoutYearMemories(yearMemories, year);
-const orbField = new OrbField(yearMemories, positions, audioManager);
+const orbField = new OrbField(yearMemories, positions, audioManager, scene);
 scene.add(orbField.group);
 
 document.getElementById('year-label').textContent = String(year);
 
-// --- Saisie et lecture ---
-const playback = new Playback(scene, camera, audioManager);
-let heldOrb = null;
+// --- Écran ciel + logique de lancer ---
+const skyScreen = new SkyScreen(scene, camera, audioManager);
 
-function onGrabStart(orb) {
-  if (heldOrb === orb) return;
-  heldOrb = orb;
-  orb.setVisited(); // couleur dorée persistante
-  playback.open(orb.memory, orb.position);
+function handleRelease(orb, velocity) {
+  const isThrow =
+    velocity.y >= CONFIG.throwMinUpVelocity && velocity.length() >= CONFIG.throwMinSpeed;
+  if (isThrow) {
+    orb.launch(
+      velocity.clone().multiplyScalar(CONFIG.throwBoost),
+      (thrownOrb, apex) => skyScreen.showFrom(thrownOrb, apex)
+    );
+  } else {
+    orb.returnHome();
+  }
 }
 
-function onGrabEnd() {
-  heldOrb = null;
-  playback.close();
-}
-
-const interaction = new Interaction(renderer, rig, orbField, onGrabStart, onGrabEnd);
+const interaction = new Interaction(renderer, rig, orbField, handleRelease);
 const locomotion = new Locomotion(rig, camera);
 locomotion.addToScene(scene);
-const fallback = new FallbackControls(renderer, rig, camera, orbField, onGrabStart, onGrabEnd);
-
-// Handedness des manettes (fournie à la connexion, pour la téléportation)
-for (const { controller } of interaction.controllers) {
-  controller.addEventListener('connected', (event) => {
-    controller.userData.handedness = event.data?.handedness;
-  });
-}
+const fallback = new FallbackControls(
+  renderer, rig, camera, orbField,
+  (orb, anchor) => orb.grabBy(anchor),
+  handleRelease
+);
 
 if (import.meta.env.DEV) window.__scene = scene; // inspection en dev uniquement
 
 // --- Boucle ---
 const clock = new THREE.Clock();
-const headPosition = new THREE.Vector3();
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05);
   const presenting = renderer.xr.isPresenting;
@@ -89,19 +84,17 @@ renderer.setAnimationLoop(() => {
   fallback.enabled = !presenting;
   if (presenting) {
     const session = renderer.xr.getSession();
-    const right = interaction.controllers.find(
-      (c) => c.controller.userData.handedness === 'right' && !c.controller.userData.isHand
+    locomotion.update(dt, session, (handedness) =>
+      interaction.controllers.find((e) => e.controller.userData.handedness === handedness)
+        ?.controller ?? null
     );
-    locomotion.update(dt, session, right?.controller ?? null);
-    interaction.update();
+    interaction.update(dt, clock.elapsedTime);
   } else {
     fallback.update(dt);
   }
 
-  camera.getWorldPosition(headPosition);
-  const closedByDistance = playback.update(dt);
-  if (closedByDistance) heldOrb = null; // on s'est éloigné : l'orbe est relâchée
-  orbField.update(dt, headPosition, camera, heldOrb);
+  orbField.update(dt, camera, presenting ? interaction.handPoints() : []);
+  skyScreen.update(dt);
   world.update(clock.elapsedTime);
 
   renderer.render(scene, camera);

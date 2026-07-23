@@ -12,30 +12,37 @@ export const CONFIG = {
   vignetteMaxOpacity: 0.75,
   vignetteFadeSpeed: 6.0,    // vitesse d'apparition/disparition
 
-  // --- Téléportation (maintenir A, relâcher pour se téléporter) ---
+  // --- Téléportation (maintenir la gâchette avant, relâcher pour y aller) ---
   teleportVelocity: 8.0,     // vitesse initiale de l'arc balistique
   teleportGravity: 9.8,
 
-  // --- Orbes-souvenirs ---
-  orbRadiusMin: 0.1,         // m, tailles variées
-  orbRadiusMax: 0.24,
+  // --- Orbes-souvenirs (taille "objet tenu en main") ---
+  orbRadiusMin: 0.045,       // m — ~9 à 13 cm de diamètre
+  orbRadiusMax: 0.065,
   starColorUnvisited: 0xbdd7ff, // bleu pâle
   starColorVisited: 0xffc964,   // doré
   starHeightMin: 0.9,        // m, hauteur min des orbes
-  starHeightMax: 2.2,        // m, hauteur max des orbes
+  starHeightMax: 1.7,        // m, à portée de main
   monthZoneSpread: 2.4,      // m, rayon de dispersion des orbes d'un même mois
 
-  // --- Aperçu à l'approche ---
-  previewDistance: 2.2,      // m, distance tête→orbe qui déclenche l'aperçu
-  audioPreviewGain: 0.14,    // volume "tout doux" de l'aperçu sonore
+  // --- Saisie au grip ---
+  grabDistance: 0.3,         // m, portée de la main autour d'une orbe
+  heldPreviewWidth: 0.3,     // m, largeur de l'aperçu flottant pendant la tenue
+  audioPreviewGain: 0.14,    // volume "tout doux" de l'aperçu sonore tenu
 
-  // --- Saisie ---
-  grabDistance: 0.4,         // m, portée du pincement autour d'une orbe
-  selectMaxDistance: 10,     // m, portée max du rayon (manettes)
-  starHitRadius: 0.18,       // m, rayon minimal de la zone de saisie
+  // --- Lancer ---
+  throwMinUpVelocity: 1.2,   // m/s vertical minimal pour un lancer franc
+  throwMinSpeed: 1.6,        // m/s vitesse totale minimale
+  throwBoost: 1.6,           // amplification de la vitesse mesurée (sensation)
+  throwGravity: 5.5,         // gravité douce pendant le vol de l'orbe
 
-  // --- Lecture immersive ---
-  panelDistance: 1.3,        // m, distance d'apparition de l'écran
-  panelCloseDistance: 3.0,   // m, fermeture auto si on s'éloigne de l'orbe
-  audioFullGain: 0.9,        // volume de lecture pleine
+  // --- Écran ciel ---
+  skyScreenWidth: 11,        // m, largeur de l'écran (4:3)
+  skyScreenDistance: 24,     // m, distance horizontale au joueur au lancer
+  skyScreenHeight: 13,       // m, altitude du centre de l'écran
+  skyScreenRiseDuration: 1.4, // s, montée depuis l'apex du lancer
+  audioFullGain: 0.9,        // volume constant de l'écran ciel (non spatialisé)
+
+  // --- Mode desktop (tests hors casque) ---
+  desktopGrabRange: 3.0,     // m, portée de saisie au clic
 };

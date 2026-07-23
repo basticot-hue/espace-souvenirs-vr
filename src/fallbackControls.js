@@ -2,55 +2,50 @@ import * as THREE from 'three';
 import { CONFIG } from './config.js';
 
 // Mode desktop (hors casque) : ZQSD/WASD + souris (pointer lock).
-// Maintenir le clic gauche sur une orbe = la saisir (équivalent du pincement),
-// relâcher = la lâcher. Sert au développement et aux tests hors casque.
+// Maintenir le clic gauche = agripper l'orbe la plus proche devant soi
+// (l'orbe suit la caméra) ; relâcher = lancer vers le ciel (pour tester
+// l'écran ciel sans casque). Touche R au relâchement simulé impossible :
+// le lancer desktop est toujours "franc".
 
 export class FallbackControls {
-  constructor(renderer, rig, camera, orbField, onGrabStart, onGrabEnd) {
+  constructor(renderer, rig, camera, orbField, onGrab, onRelease) {
     this.renderer = renderer;
     this.rig = rig;
     this.camera = camera;
     this.orbField = orbField;
-    this.onGrabStart = onGrabStart;
-    this.onGrabEnd = onGrabEnd;
-    this.raycaster = new THREE.Raycaster();
-    this.raycaster.far = CONFIG.selectMaxDistance;
+    this.onGrab = onGrab;
+    this.onRelease = onRelease;
     this.keys = new Set();
     this.yaw = 0;
     this.pitch = 0;
     this.enabled = true;
-    this.holding = false;
+    this.heldOrb = null;
+    this.holdAnchor = new THREE.Group(); // "main" virtuelle devant la caméra
+    this.holdAnchor.position.set(0.15, -0.2, -0.5);
+    camera.add(this.holdAnchor);
 
     camera.position.set(0, 1.6, 0);
 
     const canvas = renderer.domElement;
     canvas.addEventListener('mousedown', (event) => {
       if (!this.enabled || event.button !== 0) return;
-      let ndcX = 0;
-      let ndcY = 0;
-      if (document.pointerLockElement !== canvas) {
-        canvas.requestPointerLock?.();
-        const rect = canvas.getBoundingClientRect();
-        ndcX = ((event.clientX - rect.left) / rect.width) * 2 - 1;
-        ndcY = -((event.clientY - rect.top) / rect.height) * 2 + 1;
-      }
-      this.raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
-      let orb = this.orbField.pick(this.raycaster);
-      if (!orb) {
-        // À bout portant (dans l'orbe) : on saisit la plus proche de la tête
-        const head = this.camera.getWorldPosition(new THREE.Vector3());
-        orb = this.orbField.findNearPoint(head, CONFIG.previewDistance * 0.6);
-      }
+      if (document.pointerLockElement !== canvas) canvas.requestPointerLock?.();
+      const head = this.camera.getWorldPosition(new THREE.Vector3());
+      const orb = this.orbField.findNearPoint(head, CONFIG.desktopGrabRange);
       if (orb) {
-        this.holding = true;
-        this.onGrabStart(orb);
+        this.heldOrb = orb;
+        this.onGrab(orb, this.holdAnchor);
       }
     });
     document.addEventListener('mouseup', () => {
-      if (this.holding) {
-        this.holding = false;
-        this.onGrabEnd();
-      }
+      if (!this.heldOrb || !this.enabled) return;
+      const orb = this.heldOrb;
+      this.heldOrb = null;
+      // Lancer desktop : toujours franc, vers le haut et devant
+      const forward = new THREE.Vector3();
+      this.camera.getWorldDirection(forward);
+      const velocity = forward.multiplyScalar(2.0).add(new THREE.Vector3(0, 3.2, 0));
+      this.onRelease(orb, velocity);
     });
     document.addEventListener('mousemove', (event) => {
       if (!this.enabled || document.pointerLockElement !== canvas) return;
