@@ -1,68 +1,121 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { mediaUrl } from './media.js';
 
-// Main stylisée low-poly qui suit la manette (à la place du modèle "manette").
-// Deux poses : ouverte au repos, poing fermé quand le grip est maintenu.
+// Main réaliste : modèle glTF riggé "generic-hand" du projet WebXR Input
+// Profiles (Apache-2.0), copié dans public/models/. L'API WebXR ne donne pas
+// accès aux mains système de Meta ; on anime donc nous-mêmes le squelette de
+// ce modèle indépendant : pose ouverte au repos, poing fermé quand le grip
+// est serré.
 
-const SKIN = 0xe8c39e;
-const CUFF = 0x2e4a6b;
+const loader = new GLTFLoader();
+
+const SKIN_MATERIAL = new THREE.MeshStandardMaterial({
+  color: 0xd9a583,
+  roughness: 0.72,
+  metalness: 0,
+});
+
+// Flexion (radians) de chaque articulation au poing fermé.
+// Ajuster ici si la fermeture paraît trop faible/forte dans le casque.
+const FINGERS = ['index-finger', 'middle-finger', 'ring-finger', 'pinky-finger'];
+const CURL_FIST = {
+  'phalanx-proximal': 0.95,
+  'phalanx-intermediate': 1.05,
+  'phalanx-distal': 0.4,
+};
+const THUMB_FIST = {
+  'thumb-metacarpal': 0.15,
+  'thumb-phalanx-proximal': 0.3,
+  'thumb-phalanx-distal': 0.4,
+};
+
+// Calage du modèle sur l'espace "grip" de la manette (pose naturelle de la
+// main qui tient la manette) — réglé visuellement.
+const GRIP_POSITION = new THREE.Vector3(0, -0.015, 0.04);
+const GRIP_ROTATION = new THREE.Euler(-Math.PI / 2 + 0.4, 0, 0);
 
 export function createHandModel(handedness) {
-  const sign = handedness === 'left' ? -1 : 1;
-  const group = new THREE.Group();
-  const material = new THREE.MeshLambertMaterial({ color: SKIN, flatShading: true });
-
-  // Paume : boîte arrondie (boîte + chanfrein par échelle)
-  const palm = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.028, 0.085), material);
-  palm.position.set(0, 0, 0);
-  group.add(palm);
-
-  // Poignet/manchette pour habiller la naissance de la main
-  const cuff = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.032, 0.038, 0.05, 8),
-    new THREE.MeshLambertMaterial({ color: CUFF, flatShading: true })
-  );
-  cuff.rotation.x = Math.PI / 2;
-  cuff.position.set(0, 0, 0.06);
-  group.add(cuff);
-
-  // Doigts : 4 phalanges articulées à l'avant de la paume
-  const fingers = [];
-  const fingerOffsets = [-0.026, -0.009, 0.009, 0.026];
-  for (let i = 0; i < 4; i++) {
-    const pivot = new THREE.Group();
-    pivot.position.set(fingerOffsets[i] * sign, 0, -0.042);
-    const length = i === 1 || i === 2 ? 0.055 : 0.046; // majeur/annulaire plus longs
-    const finger = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.0085, length, 2, 6),
-      material
-    );
-    finger.rotation.x = Math.PI / 2;
-    finger.position.z = -length / 2;
-    pivot.add(finger);
-    group.add(pivot);
-    fingers.push(pivot);
-  }
-
-  // Pouce, sur le côté intérieur
-  const thumbPivot = new THREE.Group();
-  thumbPivot.position.set(0.038 * sign, 0, -0.01);
-  const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.009, 0.042, 2, 6), material);
-  thumb.rotation.x = Math.PI / 2;
-  thumb.position.z = -0.023;
-  thumbPivot.add(thumb);
-  thumbPivot.rotation.y = -0.5 * sign;
-  group.add(thumbPivot);
-
-  // Orientation par rapport à l'espace "grip" de la manette :
-  // paume légèrement inclinée, doigts vers l'avant
-  group.rotation.x = -0.35;
-  group.position.set(0, -0.01, 0.02);
-
   const wrapper = new THREE.Group();
-  wrapper.add(group);
+  const inner = new THREE.Group();
+  inner.position.copy(GRIP_POSITION);
+  inner.rotation.copy(GRIP_ROTATION);
+  wrapper.add(inner);
 
+  // [os, quaternion de repos, flexion au poing]
+  const articulations = [];
   let gripAmount = 0;
   let gripTarget = 0;
+
+  loader.load(mediaUrl(`models/hand-${handedness}.glb`), (gltf) => {
+    const model = gltf.scene;
+    const bones = new Map();
+    model.traverse((obj) => {
+      if (obj.isSkinnedMesh) {
+        obj.material = SKIN_MATERIAL;
+        obj.frustumCulled = false; // la peau bouge avec les os, boîte peu fiable
+      }
+      if (obj.isBone || obj.type === 'Bone') bones.set(obj.name, obj);
+    });
+    model.updateMatrixWorld(true);
+
+    // Le rig est PLAT (tous les os sous l'armature, convention hand-tracking).
+    // On re-parente en chaînes anatomiques pour qu'une flexion se propage le
+    // long du doigt ; attach() préserve les transformations monde.
+    const chains = [
+      ['wrist', 'thumb-metacarpal', 'thumb-phalanx-proximal', 'thumb-phalanx-distal', 'thumb-tip'],
+      ...FINGERS.map((f) => [
+        'wrist', `${f}-metacarpal`, `${f}-phalanx-proximal`,
+        `${f}-phalanx-intermediate`, `${f}-phalanx-distal`, `${f}-tip`,
+      ]),
+    ];
+    for (const chain of chains) {
+      for (let i = 1; i < chain.length; i++) {
+        const parent = bones.get(chain[i - 1]);
+        const child = bones.get(chain[i]);
+        if (parent && child && child.parent !== parent) parent.attach(child);
+      }
+    }
+    model.updateMatrixWorld(true);
+
+    // Normale de la paume (côté paume) dans la pose de repos, via le plan
+    // poignet / métacarpes index et auriculaire
+    const wrist = bones.get('wrist');
+    const wristPos = wrist.getWorldPosition(new THREE.Vector3());
+    const toIndex = bones.get('index-finger-metacarpal')
+      .getWorldPosition(new THREE.Vector3()).sub(wristPos);
+    const toPinky = bones.get('pinky-finger-metacarpal')
+      .getWorldPosition(new THREE.Vector3()).sub(wristPos);
+    const palmNormal = new THREE.Vector3().crossVectors(toIndex, toPinky).normalize();
+    if (handedness === 'left') palmNormal.negate();
+
+    // Pour chaque articulation : axe de flexion anatomique local =
+    // (direction de l'os) × (normale de paume), ramené dans le repère de l'os
+    const register = (name, angle) => {
+      const bone = bones.get(name);
+      const child = bone?.children.find((c) => c.isBone || c.type === 'Bone');
+      if (!bone || !child) return;
+      const bonePos = bone.getWorldPosition(new THREE.Vector3());
+      const boneDir = child.getWorldPosition(new THREE.Vector3()).sub(bonePos).normalize();
+      const axisWorld = new THREE.Vector3().crossVectors(boneDir, palmNormal).normalize();
+      const axisLocal = axisWorld
+        .applyQuaternion(bone.getWorldQuaternion(new THREE.Quaternion()).invert())
+        .normalize();
+      articulations.push([bone, bone.quaternion.clone(), axisLocal, angle]);
+    };
+    for (const finger of FINGERS) {
+      for (const [segment, angle] of Object.entries(CURL_FIST)) {
+        register(`${finger}-${segment}`, angle);
+      }
+    }
+    for (const [name, angle] of Object.entries(THUMB_FIST)) {
+      register(name, angle);
+    }
+
+    inner.add(model);
+  });
+
+  const curlQuaternion = new THREE.Quaternion();
 
   return {
     group: wrapper,
@@ -72,10 +125,10 @@ export function createHandModel(handedness) {
     },
     update(dt) {
       gripAmount += (gripTarget - gripAmount) * Math.min(1, dt * 14);
-      for (const pivot of fingers) {
-        pivot.rotation.x = -1.6 * gripAmount; // doigts qui se replient
+      for (const [bone, rest, axis, angle] of articulations) {
+        curlQuaternion.setFromAxisAngle(axis, angle * gripAmount);
+        bone.quaternion.copy(rest).multiply(curlQuaternion);
       }
-      thumbPivot.rotation.y = (-0.5 - 0.7 * gripAmount) * sign;
     },
   };
 }

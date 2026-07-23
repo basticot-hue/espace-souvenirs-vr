@@ -75,6 +75,19 @@ const fallback = new FallbackControls(
 
 if (import.meta.env.DEV) window.__scene = scene; // inspection en dev uniquement
 
+// Harnais de réglage des mains (dev uniquement) : ?hands dans l'URL affiche
+// les deux mains devant la caméra, ouverture/fermeture en boucle.
+let debugHands = null;
+if (import.meta.env.DEV && location.search.includes('hands')) {
+  const { createHandModel } = await import('./handModel.js');
+  debugHands = [createHandModel('left'), createHandModel('right')];
+  debugHands[0].group.position.set(-0.12, -0.1, -0.45);
+  debugHands[1].group.position.set(0.12, -0.1, -0.45);
+  for (const hand of debugHands) camera.add(hand.group);
+  window.__debugHands = debugHands;
+  window.__debugGrip = null; // true/false pour forcer la pose, null = cycle auto
+}
+
 // --- Boucle ---
 const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
@@ -96,6 +109,14 @@ renderer.setAnimationLoop(() => {
   orbField.update(dt, camera, presenting ? interaction.handPoints() : []);
   skyScreen.update(dt);
   world.update(clock.elapsedTime);
+
+  if (debugHands) {
+    const closed = window.__debugGrip ?? Math.sin(clock.elapsedTime * 1.2) > 0;
+    for (const hand of debugHands) {
+      hand.setGrip(closed);
+      hand.update(dt);
+    }
+  }
 
   renderer.render(scene, camera);
 });
