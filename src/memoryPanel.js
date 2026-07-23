@@ -5,8 +5,10 @@ import { CONFIG } from './config.js';
 // l'utilisateur, avec contrôles de lecture pointables et fermeture auto
 // (éloignement, regard détourné, ou autre étoile touchée).
 
-const TEST_VIDEO_URL =
-  'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4';
+// Résout un chemin de média relatif (public/) en tenant compte de la base Vite
+export function mediaUrl(path) {
+  return /^(https?:|blob:|data:)/.test(path) ? path : import.meta.env.BASE_URL + path;
+}
 
 function formatDate(date) {
   return date.toLocaleDateString('fr-FR', {
@@ -75,34 +77,6 @@ function makeAudioCanvas(memory) {
   return canvas;
 }
 
-// Petit carillon synthétisé en WAV (aucun fichier ni réseau requis pour le test)
-function makeTestChimeUrl() {
-  const sampleRate = 22050;
-  const duration = 4;
-  const total = sampleRate * duration;
-  const samples = new Float32Array(total);
-  const notes = [523.25, 659.25, 783.99, 1046.5]; // do mi sol do
-  notes.forEach((freq, n) => {
-    const start = n * 0.6 * sampleRate;
-    for (let i = 0; i < sampleRate * 2 && start + i < total; i++) {
-      const t = i / sampleRate;
-      samples[start + i] += Math.sin(2 * Math.PI * freq * t) * 0.25 * Math.exp(-2.2 * t);
-    }
-  });
-  const buffer = new ArrayBuffer(44 + total * 2);
-  const view = new DataView(buffer);
-  const writeString = (offset, s) => { for (let i = 0; i < s.length; i++) view.setUint8(offset + i, s.charCodeAt(i)); };
-  writeString(0, 'RIFF'); view.setUint32(4, 36 + total * 2, true); writeString(8, 'WAVE');
-  writeString(12, 'fmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true);
-  view.setUint16(22, 1, true); view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
-  writeString(36, 'data'); view.setUint32(40, total * 2, true);
-  for (let i = 0; i < total; i++) {
-    view.setInt16(44 + i * 2, Math.max(-1, Math.min(1, samples[i])) * 32767, true);
-  }
-  return URL.createObjectURL(new Blob([buffer], { type: 'audio/wav' }));
-}
-
 function makeButtonTexture(label) {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 128;
@@ -157,24 +131,29 @@ export class MemoryPanel {
     backing.position.z = -0.01;
     this.group.add(backing);
 
-    // Surface média 4:3
+    // Surface média 4:3 — fichiers réels chargés par URL
+    const url = mediaUrl(memory.url);
     let texture;
     if (memory.type === 'photo') {
+      // Placeholder de chargement, remplacé par la vraie image dès réception
       texture = new THREE.CanvasTexture(makePhotoCanvas(memory));
     } else if (memory.type === 'video') {
       const video = document.createElement('video');
       video.crossOrigin = 'anonymous';
-      video.src = TEST_VIDEO_URL;
+      video.src = url;
       video.loop = true;
       video.playsInline = true;
       video.volume = 0.6;
-      video.play().catch(() => {});
+      video.play().catch(() => {
+        // Politique d'autoplay : on retente en muet pour au moins afficher l'image
+        video.muted = true;
+        video.play().catch(() => {});
+      });
       this.media = video;
       texture = new THREE.VideoTexture(video);
     } else {
       const audio = document.createElement('audio');
-      this.mediaUrl = makeTestChimeUrl();
-      audio.src = this.mediaUrl;
+      audio.src = url;
       audio.loop = true;
       audio.volume = 0.6;
       audio.play().catch(() => {});
@@ -188,6 +167,16 @@ export class MemoryPanel {
     );
     screen.position.y = 0.06;
     this.group.add(screen);
+    if (memory.type === 'photo') {
+      const panelGroup = this.group;
+      new THREE.TextureLoader().load(url, (loaded) => {
+        if (this.group !== panelGroup) return; // panneau refermé entre-temps
+        loaded.colorSpace = THREE.SRGBColorSpace;
+        screen.material.map.dispose();
+        screen.material.map = loaded;
+        screen.material.needsUpdate = true;
+      });
+    }
 
     // Bandeau titre + date sous l'écran
     const titleCanvas = document.createElement('canvas');

@@ -45,15 +45,24 @@ export function generateTestMemories() {
       const takenAt = new Date(day.getTime() + (8 + rand() * 12) * 3600 * 1000);
       const roll = rand();
       const type = roll < 0.82 ? 'photo' : roll < 0.93 ? 'video' : 'audio';
+      // Fichiers réels dans public/media/ (générés par scripts/generate-media.mjs).
+      // Au bloc Google Photos, remplacés par les URLs signées Supabase.
+      let url;
+      if (type === 'photo') {
+        url = `media/photo-${String((id % 12) + 1).padStart(2, '0')}.jpg`;
+      } else if (type === 'video') {
+        url = `media/video-${String((id % 2) + 1).padStart(2, '0')}.mp4`;
+      } else {
+        url = `media/audio-${String((id % 2) + 1).padStart(2, '0')}.wav`;
+      }
       memories.push({
         id: `test-${id++}`,
         taken_at: takenAt,
         type,
+        url,
         title: TITLES[Math.floor(rand() * TITLES.length)],
         description: null,
         visited: false,
-        // Teinte procédurale utilisée pour générer l'image placeholder du panneau
-        hue: Math.floor(rand() * 360),
       });
     }
   }
