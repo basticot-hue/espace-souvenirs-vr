@@ -73,7 +73,8 @@ const fallback = new FallbackControls(
 );
 
 worldManager.onYearChanged = (year) => {
-  document.getElementById('year-label').textContent = String(year);
+  document.getElementById('year-label').textContent =
+    `${year} · ${worldManager.currentBiome.name}`;
   interaction.setOrbField(worldManager.orbField);
   fallback.setOrbField(worldManager.orbField);
 };
@@ -83,7 +84,8 @@ worldManager.onBeforeSwitch = () => {
   skyScreen.clear();
   yearMenu.close();
 };
-document.getElementById('year-label').textContent = String(worldManager.currentYear);
+document.getElementById('year-label').textContent =
+  `${worldManager.currentYear} · ${worldManager.currentBiome.name}`;
 
 // Sélection dans le menu à la gâchette (VR)
 for (const { controller } of interaction.controllers) {
@@ -98,7 +100,10 @@ document.addEventListener('keydown', (event) => {
   }
 });
 
-if (import.meta.env.DEV) window.__scene = scene; // inspection en dev uniquement
+if (import.meta.env.DEV) {
+  window.__scene = scene; // inspection en dev uniquement
+  window.__wm = worldManager; // ex. __wm.loadYear(2013) pour prévisualiser un biome
+}
 
 // Harnais de réglage des mains (dev uniquement) : ?hands dans l'URL affiche
 // les deux mains devant la caméra, ouverture/fermeture en boucle.
@@ -160,7 +165,7 @@ renderer.setAnimationLoop(() => {
   camera.getWorldPosition(headPosition);
   worldManager.orbField.update(dt, camera, presenting ? interaction.handPoints() : []);
   worldManager.update(headPosition);
-  worldManager.world.update(clock.elapsedTime);
+  worldManager.world.update(clock.elapsedTime, dt);
   skyScreen.update(dt);
 
   if (debugHands) {

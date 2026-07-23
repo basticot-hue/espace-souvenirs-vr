@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CONFIG } from './config.js';
-import { createWorld, paletteForYear } from './world.js';
+import { createWorld } from './world.js';
+import { biomeForYear } from './biomes.js';
 import { OrbField, layoutYearMemories } from './orbs.js';
 
 // Gère le monde-année courant : un seul monde instancié à la fois.
@@ -59,8 +60,9 @@ export class WorldManager {
       this.orbField.dispose();
     }
     this.currentYear = year;
+    this.currentBiome = biomeForYear(year);
     const yearMemories = this.byYear.get(year) ?? [];
-    this.world = createWorld(this.scene, paletteForYear(year), year);
+    this.world = createWorld(this.scene, this.currentBiome, year);
     const positions = layoutYearMemories(yearMemories, year);
     this.orbField = new OrbField(yearMemories, positions, this.audioManager, this.scene);
     this.scene.add(this.orbField.group);
