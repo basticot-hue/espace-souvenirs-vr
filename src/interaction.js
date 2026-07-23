@@ -1,30 +1,36 @@
 import * as THREE from 'three';
+import { XRHandModelFactory } from 'three/addons/webxr/XRHandModelFactory.js';
 import { CONFIG } from './config.js';
 
-// Sélection à la manette : rayon visible + curseur, déclenchement à la
-// gâchette uniquement (pas de survol), sur les étoiles et les boutons du panneau.
+// Saisie des orbes, mains d'abord : pincer (index + pouce) près d'une orbe la
+// saisit ; les manettes restent un repli silencieux (gâchette = pincement),
+// le navigateur bascule seul entre mains et manettes selon le suivi.
+// Les événements selectstart/selectend WebXR couvrent les deux cas.
 
 export class Interaction {
   /**
    * @param {THREE.WebGLRenderer} renderer
    * @param {THREE.Group} rig
-   * @param {StarField} starField
-   * @param {MemoryPanel} panel
-   * @param {(index: number) => void} onStarSelected
+   * @param {OrbField} orbField
+   * @param {(orb) => void} onGrabStart
+   * @param {() => void} onGrabEnd
    */
-  constructor(renderer, rig, starField, panel, onStarSelected) {
-    this.starField = starField;
-    this.panel = panel;
-    this.onStarSelected = onStarSelected;
+  constructor(renderer, rig, orbField, onGrabStart, onGrabEnd) {
+    this.orbField = orbField;
+    this.onGrabStart = onGrabStart;
+    this.onGrabEnd = onGrabEnd;
     this.raycaster = new THREE.Raycaster();
     this.raycaster.far = CONFIG.selectMaxDistance;
     this.controllers = [];
+    this.holder = null; // contrôleur/main qui tient l'orbe en cours
+
+    const handFactory = new XRHandModelFactory();
 
     for (let i = 0; i < 2; i++) {
       const controller = renderer.xr.getController(i);
       rig.add(controller);
 
-      // Rayon visible
+      // Rayon + curseur : uniquement pour les manettes (pas pour les mains)
       const line = new THREE.Line(
         new THREE.BufferGeometry().setFromPoints([
           new THREE.Vector3(0, 0, 0),
@@ -34,8 +40,6 @@ export class Interaction {
       );
       line.scale.z = 5;
       controller.add(line);
-
-      // Curseur au point visé
       const cursor = new THREE.Mesh(
         new THREE.SphereGeometry(0.02, 8, 6),
         new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9 })
@@ -45,8 +49,6 @@ export class Interaction {
 
       const grip = renderer.xr.getControllerGrip(i);
       rig.add(grip);
-
-      // Représentation simple de la manette (petit cône)
       const handle = new THREE.Mesh(
         new THREE.ConeGeometry(0.02, 0.08, 12),
         new THREE.MeshBasicMaterial({ color: 0x3a4a6a })
@@ -54,9 +56,40 @@ export class Interaction {
       handle.rotation.x = -Math.PI / 2;
       grip.add(handle);
 
-      controller.addEventListener('selectstart', () => this._onTrigger(controller));
-      this.controllers.push({ controller, line, cursor });
+      // Mains suivies (le modèle ne s'affiche que quand le suivi est actif)
+      const hand = renderer.xr.getHand(i);
+      hand.add(handFactory.createHandModel(hand, 'mesh'));
+      rig.add(hand);
+
+      controller.addEventListener('connected', (event) => {
+        controller.userData.isHand = !!event.data?.hand;
+        controller.userData.handedness = event.data?.handedness;
+        const showRay = !controller.userData.isHand;
+        line.visible = showRay;
+        handle.visible = showRay;
+      });
+      controller.addEventListener('disconnected', () => {
+        controller.userData.isHand = false;
+        controller.userData.handedness = undefined;
+      });
+
+      const entry = { controller, hand, line, cursor };
+      controller.addEventListener('selectstart', () => this._onSelectStart(entry));
+      controller.addEventListener('selectend', () => this._onSelectEnd(entry));
+      this.controllers.push(entry);
     }
+  }
+
+  /** Point de saisie : bout de l'index pour une main, position de la manette sinon. */
+  _grabPoint(entry) {
+    const point = new THREE.Vector3();
+    const tip = entry.hand?.joints?.['index-finger-tip'];
+    if (entry.controller.userData.isHand && tip) {
+      tip.getWorldPosition(point);
+    } else {
+      entry.controller.getWorldPosition(point);
+    }
+    return point;
   }
 
   _setRayFromController(controller) {
@@ -67,47 +100,41 @@ export class Interaction {
     this.raycaster.set(origin, direction);
   }
 
-  _onTrigger(controller) {
-    this._setRayFromController(controller);
-
-    // Priorité aux boutons du panneau ouvert
-    const buttons = this.panel.getInteractiveObjects();
-    if (buttons.length > 0) {
-      const hits = this.raycaster.intersectObjects(buttons, false);
-      if (hits.length > 0) {
-        hits[0].object.userData.onClick?.();
-        return;
-      }
+  _onSelectStart(entry) {
+    // 1. Saisie au contact : une orbe à portée du point de pincement
+    let orb = this.orbField.findNearPoint(this._grabPoint(entry), CONFIG.grabDistance);
+    // 2. Sinon, visée au rayon (manettes surtout)
+    if (!orb) {
+      this._setRayFromController(entry.controller);
+      orb = this.orbField.pick(this.raycaster);
     }
-
-    // Puis les étoiles
-    const index = this.starField.pick(this.raycaster);
-    if (index >= 0) {
-      this.onStarSelected(index);
+    if (orb) {
+      this.holder = entry;
+      this.onGrabStart(orb);
     }
   }
 
-  /** Met à jour rayon et curseur (feedback de visée, sans déclencher). */
+  _onSelectEnd(entry) {
+    if (this.holder === entry) {
+      this.holder = null;
+      this.onGrabEnd();
+    }
+  }
+
+  /** Feedback de visée des manettes (rayon raccourci + curseur sur l'orbe). */
   update() {
-    for (const { controller, line, cursor } of this.controllers) {
-      if (!controller.visible) continue;
+    for (const entry of this.controllers) {
+      const { controller, line, cursor } = entry;
+      if (!controller.visible || controller.userData.isHand) {
+        cursor.visible = false;
+        continue;
+      }
       this._setRayFromController(controller);
-
-      let nearest = null;
-      const buttons = this.panel.getInteractiveObjects();
-      if (buttons.length > 0) {
-        const hits = this.raycaster.intersectObjects(buttons, false);
-        if (hits.length > 0) nearest = hits[0];
-      }
-      if (!nearest) {
-        const hits = this.raycaster.intersectObject(this.starField.hitProxies, false);
-        if (hits.length > 0 && hits[0].distance <= CONFIG.selectMaxDistance) nearest = hits[0];
-      }
-
-      if (nearest) {
-        line.scale.z = nearest.distance;
+      const hits = this.raycaster.intersectObjects(this.orbField.hitObjects, false);
+      if (hits.length > 0 && hits[0].distance <= CONFIG.selectMaxDistance) {
+        line.scale.z = hits[0].distance;
         cursor.visible = true;
-        cursor.position.set(0, 0, -nearest.distance);
+        cursor.position.set(0, 0, -hits[0].distance);
       } else {
         line.scale.z = 5;
         cursor.visible = false;

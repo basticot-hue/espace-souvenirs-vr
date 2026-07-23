@@ -66,5 +66,45 @@ export function generateTestMemories() {
       });
     }
   }
+
+  // Année vedette pour le monde prototype : 2019, bien peuplée sur ses mois
+  // (février, avril×2, mai, juin, juillet×3, août×2, septembre, octobre×2, décembre×2)
+  const featured = [
+    [1, 14, 'photo'], [3, 6, 'photo'], [3, 21, 'video'], [4, 11, 'photo'],
+    [5, 2, 'audio'], [6, 13, 'photo'], [6, 14, 'photo'], [6, 27, 'video'],
+    [7, 3, 'photo'], [7, 19, 'photo'], [8, 8, 'audio'], [9, 5, 'photo'],
+    [9, 26, 'photo'], [11, 24, 'photo'], [11, 31, 'video'],
+  ];
+  for (const [month, day, type] of featured) {
+    const takenAt = new Date(2019, month, day, Math.floor(9 + rand() * 11), 0, 0);
+    let url;
+    if (type === 'photo') {
+      url = `media/photo-${String((id % 12) + 1).padStart(2, '0')}.jpg`;
+    } else if (type === 'video') {
+      url = `media/video-${String((id % 2) + 1).padStart(2, '0')}.mp4`;
+    } else {
+      url = `media/audio-${String((id % 2) + 1).padStart(2, '0')}.wav`;
+    }
+    memories.push({
+      id: `test-${id++}`,
+      taken_at: takenAt,
+      type,
+      url,
+      title: TITLES[Math.floor(rand() * TITLES.length)],
+      description: null,
+      visited: false,
+    });
+  }
+
   return memories;
+}
+
+/** Année la plus peuplée — utilisée comme monde prototype. */
+export function mostPopulatedYear(memories) {
+  const counts = new Map();
+  for (const m of memories) {
+    const year = m.taken_at.getFullYear();
+    counts.set(year, (counts.get(year) ?? 0) + 1);
+  }
+  return [...counts.entries()].sort((a, b) => b[1] - a[1])[0][0];
 }

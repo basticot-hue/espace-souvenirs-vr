@@ -1,40 +1,55 @@
 import * as THREE from 'three';
 import { CONFIG } from './config.js';
 
-// Mode desktop (hors casque) : ZQSD/WASD + souris (pointer lock) + clic gauche
-// pour "toucher" ce qui est au centre de l'écran. Sert uniquement au
-// développement et aux tests dans un navigateur classique.
+// Mode desktop (hors casque) : ZQSD/WASD + souris (pointer lock).
+// Maintenir le clic gauche sur une orbe = la saisir (équivalent du pincement),
+// relâcher = la lâcher. Sert au développement et aux tests hors casque.
 
 export class FallbackControls {
-  constructor(renderer, rig, camera, starField, panel, onStarSelected) {
+  constructor(renderer, rig, camera, orbField, onGrabStart, onGrabEnd) {
     this.renderer = renderer;
     this.rig = rig;
     this.camera = camera;
-    this.starField = starField;
-    this.panel = panel;
-    this.onStarSelected = onStarSelected;
+    this.orbField = orbField;
+    this.onGrabStart = onGrabStart;
+    this.onGrabEnd = onGrabEnd;
     this.raycaster = new THREE.Raycaster();
     this.raycaster.far = CONFIG.selectMaxDistance;
     this.keys = new Set();
     this.yaw = 0;
     this.pitch = 0;
     this.enabled = true;
+    this.holding = false;
 
     camera.position.set(0, 1.6, 0);
 
     const canvas = renderer.domElement;
-    canvas.addEventListener('click', (event) => {
-      if (!this.enabled) return;
+    canvas.addEventListener('mousedown', (event) => {
+      if (!this.enabled || event.button !== 0) return;
+      let ndcX = 0;
+      let ndcY = 0;
       if (document.pointerLockElement !== canvas) {
-        // Hors pointer-lock : on tente la capture ET on sélectionne au point cliqué
         canvas.requestPointerLock?.();
         const rect = canvas.getBoundingClientRect();
-        this._select(
-          ((event.clientX - rect.left) / rect.width) * 2 - 1,
-          -((event.clientY - rect.top) / rect.height) * 2 + 1
-        );
-      } else {
-        this._select(0, 0);
+        ndcX = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+        ndcY = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+      }
+      this.raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
+      let orb = this.orbField.pick(this.raycaster);
+      if (!orb) {
+        // À bout portant (dans l'orbe) : on saisit la plus proche de la tête
+        const head = this.camera.getWorldPosition(new THREE.Vector3());
+        orb = this.orbField.findNearPoint(head, CONFIG.previewDistance * 0.6);
+      }
+      if (orb) {
+        this.holding = true;
+        this.onGrabStart(orb);
+      }
+    });
+    document.addEventListener('mouseup', () => {
+      if (this.holding) {
+        this.holding = false;
+        this.onGrabEnd();
       }
     });
     document.addEventListener('mousemove', (event) => {
@@ -45,20 +60,6 @@ export class FallbackControls {
     });
     document.addEventListener('keydown', (event) => this.keys.add(event.code));
     document.addEventListener('keyup', (event) => this.keys.delete(event.code));
-  }
-
-  _select(ndcX = 0, ndcY = 0) {
-    this.raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
-    const buttons = this.panel.getInteractiveObjects();
-    if (buttons.length > 0) {
-      const hits = this.raycaster.intersectObjects(buttons, false);
-      if (hits.length > 0) {
-        hits[0].object.userData.onClick?.();
-        return;
-      }
-    }
-    const index = this.starField.pick(this.raycaster);
-    if (index >= 0) this.onStarSelected(index);
   }
 
   update(dt) {

@@ -1,13 +1,13 @@
 import * as THREE from 'three';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
-import { createEnvironment } from './scene.js';
-import { generateTestMemories } from './testData.js';
-import { layoutMemories, createPathLine } from './layout.js';
-import { StarField } from './stars.js';
-import { MemoryPanel } from './memoryPanel.js';
+import { createWorld, WARM_PALETTE } from './world.js';
+import { generateTestMemories, mostPopulatedYear } from './testData.js';
+import { OrbField, layoutYearMemories } from './orbs.js';
+import { Playback } from './playback.js';
 import { Interaction } from './interaction.js';
 import { Locomotion } from './locomotion.js';
 import { FallbackControls } from './fallbackControls.js';
+import { AudioManager } from './media.js';
 
 // --- Rendu ---
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -15,10 +15,12 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.xr.enabled = true;
 document.getElementById('app').appendChild(renderer.domElement);
-document.getElementById('vr-button').appendChild(VRButton.createButton(renderer));
+document.getElementById('vr-button').appendChild(VRButton.createButton(renderer, {
+  optionalFeatures: ['hand-tracking'],
+}));
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.05, 300);
+const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.05, 400);
 
 // Rig joueur : déplacer ce groupe déplace l'utilisateur (room-scale natif dedans)
 const rig = new THREE.Group();
@@ -31,44 +33,55 @@ window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
-// --- Monde ---
-createEnvironment(scene);
+// L'audio se débloque au premier geste (clic sur la page ou sur "Enter VR")
+const audioManager = new AudioManager();
+document.body.addEventListener('pointerdown', () => audioManager.unlock(), { capture: true });
+renderer.xr.addEventListener('sessionstart', () => audioManager.unlock());
 
+// --- Monde prototype : l'année la plus peuplée des données de test ---
 const memories = generateTestMemories();
-const { positions, pathCurve } = layoutMemories(memories);
-const starField = new StarField(memories, positions);
-scene.add(starField.group);
-const pathLine = createPathLine(pathCurve);
-if (pathLine) scene.add(pathLine);
+const year = mostPopulatedYear(memories);
+const yearMemories = memories.filter((m) => m.taken_at.getFullYear() === year);
+const world = createWorld(scene, WARM_PALETTE, year);
+const positions = layoutYearMemories(yearMemories, year);
+const orbField = new OrbField(yearMemories, positions, audioManager);
+scene.add(orbField.group);
 
-// Départ : un peu avant la première étoile, face au chemin
-rig.position.set(0, 0, 2.5);
+document.getElementById('year-label').textContent = String(year);
 
-// --- Interactions ---
-const panel = new MemoryPanel(scene, camera);
+// --- Saisie et lecture ---
+const playback = new Playback(scene, camera, audioManager);
+let heldOrb = null;
 
-function onStarSelected(index) {
-  starField.setVisited(index);
-  panel.open(memories[index], index, starField.getPosition(index));
+function onGrabStart(orb) {
+  if (heldOrb === orb) return;
+  heldOrb = orb;
+  orb.setVisited(); // couleur dorée persistante
+  playback.open(orb.memory, orb.position);
 }
 
-const interaction = new Interaction(renderer, rig, starField, panel, onStarSelected);
+function onGrabEnd() {
+  heldOrb = null;
+  playback.close();
+}
+
+const interaction = new Interaction(renderer, rig, orbField, onGrabStart, onGrabEnd);
 const locomotion = new Locomotion(rig, camera);
 locomotion.addToScene(scene);
-const fallback = new FallbackControls(renderer, rig, camera, starField, panel, onStarSelected);
+const fallback = new FallbackControls(renderer, rig, camera, orbField, onGrabStart, onGrabEnd);
 
-// Handedness des manettes (fournie à la connexion)
+// Handedness des manettes (fournie à la connexion, pour la téléportation)
 for (const { controller } of interaction.controllers) {
   controller.addEventListener('connected', (event) => {
     controller.userData.handedness = event.data?.handedness;
   });
-  controller.addEventListener('disconnected', () => {
-    controller.userData.handedness = undefined;
-  });
 }
+
+if (import.meta.env.DEV) window.__scene = scene; // inspection en dev uniquement
 
 // --- Boucle ---
 const clock = new THREE.Clock();
+const headPosition = new THREE.Vector3();
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05);
   const presenting = renderer.xr.isPresenting;
@@ -77,7 +90,7 @@ renderer.setAnimationLoop(() => {
   if (presenting) {
     const session = renderer.xr.getSession();
     const right = interaction.controllers.find(
-      (c) => c.controller.userData.handedness === 'right'
+      (c) => c.controller.userData.handedness === 'right' && !c.controller.userData.isHand
     );
     locomotion.update(dt, session, right?.controller ?? null);
     interaction.update();
@@ -85,7 +98,11 @@ renderer.setAnimationLoop(() => {
     fallback.update(dt);
   }
 
-  starField.update(clock.elapsedTime);
-  panel.update(dt);
+  camera.getWorldPosition(headPosition);
+  const closedByDistance = playback.update(dt);
+  if (closedByDistance) heldOrb = null; // on s'est éloigné : l'orbe est relâchée
+  orbField.update(dt, headPosition, camera, heldOrb);
+  world.update(clock.elapsedTime);
+
   renderer.render(scene, camera);
 });
