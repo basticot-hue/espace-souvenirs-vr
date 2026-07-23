@@ -21,6 +21,39 @@ export const WARM_PALETTE = {
   hemiGround: 0x35204f,
 };
 
+// Ambiances alternatives — assignées aux années en rotation
+const COLD_PALETTE = {
+  skyTop: 0x0d1b3d, skyMid: 0x3d5a8c, skyBottom: 0xcfe0f0,
+  fog: 0x8ca6c4, terrainLow: 0x1d2b4a, terrainHigh: 0xb8cce0,
+  rock: 0x3a4a6b, rockEmissive: 0x141d33, tree: 0x1d4a44, trunk: 0x2e3a52,
+  particles: 0xd9ecff, sun: 0xcfe0f0, hemiSky: 0x9db8d9, hemiGround: 0x1d2b4a,
+};
+const DAWN_PALETTE = {
+  skyTop: 0x1d3a4a, skyMid: 0x4a8a8c, skyBottom: 0xffd9a8,
+  fog: 0x9dbcae, terrainLow: 0x173a38, terrainHigh: 0xd9b88c,
+  rock: 0x2e5a54, rockEmissive: 0x102622, tree: 0x2e6b4a, trunk: 0x4a3a2e,
+  particles: 0xfff0c4, sun: 0xffe0a8, hemiSky: 0xa8ccb8, hemiGround: 0x173a38,
+};
+const NIGHT_PALETTE = {
+  skyTop: 0x120a2e, skyMid: 0x4a1d6b, skyBottom: 0xb4508c,
+  fog: 0x6b3a6b, terrainLow: 0x1d1233, terrainHigh: 0x6b2e5a,
+  rock: 0x3a2352, rockEmissive: 0x160d29, tree: 0x1d4a5a, trunk: 0x33203d,
+  particles: 0xd9a8ff, sun: 0xcc7ab0, hemiSky: 0x8c5a9d, hemiGround: 0x1d1233,
+};
+const SPRING_PALETTE = {
+  skyTop: 0x1d4a3a, skyMid: 0x6aa86b, skyBottom: 0xf0e8b0,
+  fog: 0xa8c49d, terrainLow: 0x26421d, terrainHigh: 0xa8c46b,
+  rock: 0x4a5a3d, rockEmissive: 0x1b2414, tree: 0x2e7a3d, trunk: 0x5a4230,
+  particles: 0xf0ffc4, sun: 0xfff0b0, hemiSky: 0xb8d9a0, hemiGround: 0x26421d,
+};
+
+export const PALETTES = [WARM_PALETTE, COLD_PALETTE, DAWN_PALETTE, NIGHT_PALETTE, SPRING_PALETTE];
+
+/** Palette d'une année (stable d'une session à l'autre). */
+export function paletteForYear(year) {
+  return PALETTES[((year % PALETTES.length) + PALETTES.length) % PALETTES.length];
+}
+
 function mulberry32(seed) {
   return function () {
     seed |= 0;

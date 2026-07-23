@@ -52,6 +52,35 @@ export class Interaction {
     }
   }
 
+  /** Change de champ d'orbes (changement de monde-année). */
+  setOrbField(orbField) {
+    this.orbField = orbField;
+    for (const entry of this.controllers) entry.heldOrb = null;
+  }
+
+  /** Relâche toute orbe tenue (avant une transition de monde). */
+  forceRelease() {
+    for (const entry of this.controllers) {
+      if (entry.heldOrb) {
+        entry.heldOrb.returnHome();
+        entry.heldOrb = null;
+      }
+    }
+  }
+
+  /** Raycaster depuis la manette droite (visée du menu). */
+  rightRay(raycaster) {
+    const entry = this.controllers.find(
+      (e) => e.controller.userData.handedness === 'right'
+    ) ?? this.controllers[0];
+    if (!entry) return null;
+    const origin = entry.controller.getWorldPosition(new THREE.Vector3());
+    const direction = new THREE.Vector3(0, 0, -1)
+      .applyQuaternion(entry.controller.getWorldQuaternion(new THREE.Quaternion()));
+    raycaster.set(origin, direction);
+    return raycaster;
+  }
+
   _gripPosition(entry, target = new THREE.Vector3()) {
     return entry.grip.getWorldPosition(target);
   }

@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
 import { CONFIG } from './config.js';
-import { createWorld, WARM_PALETTE } from './world.js';
 import { generateTestMemories, mostPopulatedYear } from './testData.js';
-import { OrbField, layoutYearMemories } from './orbs.js';
+import { WorldManager } from './worldManager.js';
+import { YearMenu } from './yearMenu.js';
 import { SkyScreen } from './skyScreen.js';
 import { Interaction } from './interaction.js';
 import { Locomotion } from './locomotion.js';
@@ -37,16 +37,10 @@ const audioManager = new AudioManager();
 document.body.addEventListener('pointerdown', () => audioManager.unlock(), { capture: true });
 renderer.xr.addEventListener('sessionstart', () => audioManager.unlock());
 
-// --- Monde prototype : l'année la plus peuplée des données de test ---
+// --- Mondes par année ---
 const memories = generateTestMemories();
-const year = mostPopulatedYear(memories);
-const yearMemories = memories.filter((m) => m.taken_at.getFullYear() === year);
-const world = createWorld(scene, WARM_PALETTE, year);
-const positions = layoutYearMemories(yearMemories, year);
-const orbField = new OrbField(yearMemories, positions, audioManager, scene);
-scene.add(orbField.group);
-
-document.getElementById('year-label').textContent = String(year);
+const worldManager = new WorldManager(scene, camera, rig, memories, audioManager, null, null);
+worldManager.loadYear(mostPopulatedYear(memories));
 
 // --- Écran ciel + logique de lancer ---
 const skyScreen = new SkyScreen(scene, camera, audioManager);
@@ -64,14 +58,45 @@ function handleRelease(orb, velocity) {
   }
 }
 
-const interaction = new Interaction(renderer, rig, orbField, handleRelease);
+// --- Menu d'années ---
+const yearMenu = new YearMenu(scene, camera, (year) => worldManager.jumpTo(year));
+
+// --- Entrées ---
+const interaction = new Interaction(renderer, rig, worldManager.orbField, handleRelease);
 const locomotion = new Locomotion(rig, camera);
 locomotion.addToScene(scene);
 const fallback = new FallbackControls(
-  renderer, rig, camera, orbField,
+  renderer, rig, camera, worldManager.orbField,
   (orb, anchor) => orb.grabBy(anchor),
-  handleRelease
+  handleRelease,
+  yearMenu
 );
+
+worldManager.onYearChanged = (year) => {
+  document.getElementById('year-label').textContent = String(year);
+  interaction.setOrbField(worldManager.orbField);
+  fallback.setOrbField(worldManager.orbField);
+};
+worldManager.onBeforeSwitch = () => {
+  interaction.forceRelease();
+  fallback.forceRelease();
+  skyScreen.clear();
+  yearMenu.close();
+};
+document.getElementById('year-label').textContent = String(worldManager.currentYear);
+
+// Sélection dans le menu à la gâchette (VR)
+for (const { controller } of interaction.controllers) {
+  controller.addEventListener('selectstart', () => {
+    if (yearMenu.isOpen) yearMenu.select();
+  });
+}
+// Ouverture du menu : touche M au clavier (desktop)
+document.addEventListener('keydown', (event) => {
+  if (event.code === 'KeyM') {
+    yearMenu.toggle(worldManager.years, worldManager.currentYear);
+  }
+});
 
 if (import.meta.env.DEV) window.__scene = scene; // inspection en dev uniquement
 
@@ -90,6 +115,10 @@ if (import.meta.env.DEV && location.search.includes('hands')) {
 
 // --- Boucle ---
 const clock = new THREE.Clock();
+const headPosition = new THREE.Vector3();
+const menuRaycaster = new THREE.Raycaster();
+let menuButtonPrev = false;
+
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05);
   const presenting = renderer.xr.isPresenting;
@@ -97,18 +126,42 @@ renderer.setAnimationLoop(() => {
   fallback.enabled = !presenting;
   if (presenting) {
     const session = renderer.xr.getSession();
+
+    // Bouton B (droite) : ouvrir/fermer le menu d'années
+    let menuButton = false;
+    for (const source of session.inputSources) {
+      if (source.handedness === 'right' && source.gamepad) {
+        menuButton = !!source.gamepad.buttons[5]?.pressed;
+      }
+    }
+    if (menuButton && !menuButtonPrev) {
+      yearMenu.toggle(worldManager.years, worldManager.currentYear);
+    }
+    menuButtonPrev = menuButton;
+
     locomotion.update(dt, session, (handedness) =>
       interaction.controllers.find((e) => e.controller.userData.handedness === handedness)
-        ?.controller ?? null
+        ?.controller ?? null,
+      yearMenu.isOpen
     );
     interaction.update(dt, clock.elapsedTime);
+
+    if (yearMenu.isOpen && interaction.rightRay(menuRaycaster)) {
+      yearMenu.updateHover(menuRaycaster);
+    }
   } else {
     fallback.update(dt);
+    if (yearMenu.isOpen) {
+      menuRaycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
+      yearMenu.updateHover(menuRaycaster);
+    }
   }
 
-  orbField.update(dt, camera, presenting ? interaction.handPoints() : []);
+  camera.getWorldPosition(headPosition);
+  worldManager.orbField.update(dt, camera, presenting ? interaction.handPoints() : []);
+  worldManager.update(headPosition);
+  worldManager.world.update(clock.elapsedTime);
   skyScreen.update(dt);
-  world.update(clock.elapsedTime);
 
   if (debugHands) {
     const closed = window.__debugGrip ?? Math.sin(clock.elapsedTime * 1.2) > 0;

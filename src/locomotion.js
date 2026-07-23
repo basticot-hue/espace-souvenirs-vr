@@ -86,7 +86,7 @@ export class Locomotion {
    * @param {(handedness: string) => THREE.Object3D|null} getControllerObject
    *   — objet 3D de la manette pour viser l'arc de téléportation
    */
-  update(dt, session, getControllerObject) {
+  update(dt, session, getControllerObject, suppressTeleport = false) {
     let moving = false;
     let teleportController = null;
     if (session) {
@@ -112,6 +112,11 @@ export class Locomotion {
         }
       }
     }
+    // Gâchette réservée au menu tant qu'il est ouvert ; et après une sélection,
+    // on attend que la gâchette soit relâchée avant de réarmer la téléportation
+    if (suppressTeleport) this._teleportBlocked = true;
+    if (!teleportController) this._teleportBlocked = false;
+    if (suppressTeleport || this._teleportBlocked) teleportController = null;
     this._teleport(!!teleportController, teleportController);
     this._updateVignette(dt, moving);
   }

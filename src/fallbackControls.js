@@ -8,13 +8,14 @@ import { CONFIG } from './config.js';
 // le lancer desktop est toujours "franc".
 
 export class FallbackControls {
-  constructor(renderer, rig, camera, orbField, onGrab, onRelease) {
+  constructor(renderer, rig, camera, orbField, onGrab, onRelease, menu = null) {
     this.renderer = renderer;
     this.rig = rig;
     this.camera = camera;
     this.orbField = orbField;
     this.onGrab = onGrab;
     this.onRelease = onRelease;
+    this.menu = menu;
     this.keys = new Set();
     this.yaw = 0;
     this.pitch = 0;
@@ -29,6 +30,10 @@ export class FallbackControls {
     const canvas = renderer.domElement;
     canvas.addEventListener('mousedown', (event) => {
       if (!this.enabled || event.button !== 0) return;
+      if (this.menu?.isOpen) {
+        this.menu.select();
+        return;
+      }
       if (document.pointerLockElement !== canvas) canvas.requestPointerLock?.();
       const head = this.camera.getWorldPosition(new THREE.Vector3());
       const orb = this.orbField.findNearPoint(head, CONFIG.desktopGrabRange);
@@ -55,6 +60,18 @@ export class FallbackControls {
     });
     document.addEventListener('keydown', (event) => this.keys.add(event.code));
     document.addEventListener('keyup', (event) => this.keys.delete(event.code));
+  }
+
+  setOrbField(orbField) {
+    this.orbField = orbField;
+    this.heldOrb = null;
+  }
+
+  forceRelease() {
+    if (this.heldOrb) {
+      this.heldOrb.returnHome();
+      this.heldOrb = null;
+    }
   }
 
   update(dt) {

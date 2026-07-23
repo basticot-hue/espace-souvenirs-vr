@@ -43,6 +43,15 @@ export const CONFIG = {
   skyScreenRiseDuration: 1.4, // s, montée depuis l'apex du lancer
   audioFullGain: 0.9,        // volume constant de l'écran ciel (non spatialisé)
 
+  // --- Mondes par année ---
+  worldEdgeRadius: 19,       // m, distance au centre qui déclenche la transition
+  worldEntryRadius: 13,      // m, où l'on apparaît en arrivant dans une année
+  worldFadeDuration: 0.45,   // s, fondu au noir de la transition
+
+  // --- Menu d'années (bouton B / touche M) ---
+  menuWidth: 1.1,            // m, largeur du panneau
+  menuDistance: 1.4,         // m, distance d'apparition face à l'utilisateur
+
   // --- Mode desktop (tests hors casque) ---
   desktopGrabRange: 3.0,     // m, portée de saisie au clic
 };
