@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Espace de Souvenirs</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #04060f; }
+    #app canvas { display: block; }
+    #hud {
+      position: fixed; top: 0; left: 0; right: 0;
+      padding: 14px 18px;
+      color: #cdd9f2; font-family: system-ui, sans-serif;
+      pointer-events: none;
+      text-shadow: 0 1px 4px rgba(0,0,0,0.8);
+    }
+    #hud h1 { margin: 0 0 4px; font-size: 18px; font-weight: 600; letter-spacing: 0.06em; }
+    #hud p { margin: 0; font-size: 13px; opacity: 0.75; max-width: 560px; line-height: 1.5; }
+    #crosshair {
+      position: fixed; left: 50%; top: 50%;
+      width: 6px; height: 6px; margin: -3px 0 0 -3px;
+      border-radius: 50%;
+      background: rgba(255,255,255,0.85);
+      box-shadow: 0 0 6px rgba(140,180,255,0.9);
+      pointer-events: none;
+    }
+    /* VRButton de three.js : recalé en bas au centre */
+    #vr-button button { font-family: system-ui, sans-serif !important; }
+  </style>
+</head>
+<body>
+  <div id="app"></div>
+  <div id="hud">
+    <h1>✦ Espace de Souvenirs</h1>
+    <p>
+      Dans le casque : stick gauche pour avancer, stick droit pour tourner par paliers,
+      maintenir <b>A</b> pour viser une téléportation. Pointez une étoile et pressez la
+      <b>gâchette</b> pour ouvrir le souvenir.<br />
+      Sur ordinateur : cliquez pour capturer la souris, <b>ZQSD/WASD</b> pour se déplacer,
+      clic pour toucher l'étoile au centre de l'écran.
+    </p>
+  </div>
+  <div id="crosshair"></div>
+  <div id="vr-button"></div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
