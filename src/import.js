@@ -45,6 +45,25 @@ $('login-btn').addEventListener('click', async () => {
   await refreshAuthUI();
 });
 
+$('signup-btn').addEventListener('click', async () => {
+  const email = $('email').value.trim();
+  const password = $('password').value;
+  if (!email || password.length < 6) {
+    $('auth-msg').textContent = 'E-mail requis + mot de passe ≥ 6 caractères.';
+    return;
+  }
+  $('auth-msg').textContent = 'Création…';
+  const { data, error } = await supabase.auth.signUp({ email, password });
+  if (error) {
+    $('auth-msg').textContent = `Échec : ${error.message}`;
+  } else if (data.session) {
+    $('auth-msg').textContent = 'Compte créé et connecté.';
+    await refreshAuthUI();
+  } else {
+    $('auth-msg').textContent = 'Compte créé : valide le lien reçu par e-mail, puis connecte-toi.';
+  }
+});
+
 $('logout-btn').addEventListener('click', async () => {
   await supabase.auth.signOut();
   googleAccessToken = null;
