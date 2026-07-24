@@ -29,9 +29,32 @@ export class Interaction {
       const grip = renderer.xr.getControllerGrip(i);
       rig.add(grip);
 
+      // Rayon de visée + curseur, masqués sauf quand le menu d'années est
+      // ouvert (sans eux, impossible de voir ce qu'on pointe → menu inutilisable)
+      const ray = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints([
+          new THREE.Vector3(0, 0, 0),
+          new THREE.Vector3(0, 0, -1),
+        ]),
+        new THREE.LineBasicMaterial({ color: 0x88bbff, transparent: true, opacity: 0.8 })
+      );
+      ray.scale.z = CONFIG.menuRayLength;
+      ray.visible = false;
+      ray.frustumCulled = false;
+      controller.add(ray);
+
+      const cursor = new THREE.Mesh(
+        new THREE.SphereGeometry(0.018, 10, 8),
+        new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false })
+      );
+      cursor.visible = false;
+      controller.add(cursor);
+
       const entry = {
         controller,
         grip,
+        ray,
+        cursor,
         hand: null,          // modèle de main, créé quand la latéralité est connue
         heldOrb: null,
         history: [],         // { position, time } pour la vitesse de lancer
@@ -68,17 +91,42 @@ export class Interaction {
     }
   }
 
-  /** Raycaster depuis la manette droite (visée du menu). */
-  rightRay(raycaster) {
-    const entry = this.controllers.find(
+  /** Manette de visée (droite si connue). */
+  _pointerEntry() {
+    return this.controllers.find(
       (e) => e.controller.userData.handedness === 'right'
     ) ?? this.controllers[0];
+  }
+
+  /** Raycaster depuis la manette de visée (menu). */
+  rightRay(raycaster) {
+    const entry = this._pointerEntry();
     if (!entry) return null;
     const origin = entry.controller.getWorldPosition(new THREE.Vector3());
     const direction = new THREE.Vector3(0, 0, -1)
       .applyQuaternion(entry.controller.getWorldQuaternion(new THREE.Quaternion()));
     raycaster.set(origin, direction);
     return raycaster;
+  }
+
+  /** Affiche/masque le rayon de visée (menu ouvert). */
+  setPointerVisible(visible) {
+    const pointer = this._pointerEntry();
+    for (const entry of this.controllers) {
+      const active = visible && entry === pointer;
+      entry.ray.visible = active;
+      if (!active) entry.cursor.visible = false;
+    }
+  }
+
+  /** Cale le rayon sur la distance touchée (-1 = rien de visé). */
+  updatePointer(distance) {
+    const entry = this._pointerEntry();
+    if (!entry || !entry.ray.visible) return;
+    const hit = distance > 0;
+    entry.ray.scale.z = hit ? distance : CONFIG.menuRayLength;
+    entry.cursor.visible = hit;
+    if (hit) entry.cursor.position.set(0, 0, -distance);
   }
 
   _gripPosition(entry, target = new THREE.Vector3()) {

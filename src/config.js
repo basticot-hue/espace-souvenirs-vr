@@ -48,9 +48,17 @@ export const CONFIG = {
   worldEntryRadius: 13,      // m, où l'on apparaît en arrivant dans une année
   worldFadeDuration: 0.45,   // s, fondu au noir de la transition
 
-  // --- Menu d'années (bouton B / touche M) ---
+  // --- Menu d'années (bouton A / touche M) ---
   menuWidth: 1.1,            // m, largeur du panneau
   menuDistance: 1.4,         // m, distance d'apparition face à l'utilisateur
+  menuRayLength: 3.0,        // m, longueur du rayon de visée quand rien n'est visé
+
+  // --- Calage des mains sur la manette (espace "grip" WebXR) ---
+  // ATTENTION : l'espace grip n'a pas la même orientation que l'espace caméra.
+  // Ces valeurs ne peuvent se valider qu'en casque. Surchargeables sans rebuild
+  // via l'URL : ?handrot=rx,ry,rz&handpos=x,y,z (rotations en degrés).
+  handGripPosition: [0, -0.015, 0.04],
+  handGripRotationDeg: [-67, 0, 180],
 
   // --- Mode desktop (tests hors casque) ---
   desktopGrabRange: 3.0,     // m, portée de saisie au clic

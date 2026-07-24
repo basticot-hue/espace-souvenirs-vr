@@ -114,9 +114,12 @@ export class YearMenu {
     if (this.panel) this.panel.material.map.needsUpdate = true;
   }
 
-  /** Met à jour la cellule survolée à partir d'un rayon. */
+  /**
+   * Met à jour la cellule survolée à partir d'un rayon.
+   * @returns {number} distance du point visé sur le panneau, -1 si hors panneau
+   */
   updateHover(raycaster) {
-    if (!this.panel) return;
+    if (!this.panel) return -1;
     const hits = raycaster.intersectObject(this.panel, false);
     let hovered = -1;
     if (hits.length > 0) {
@@ -134,6 +137,7 @@ export class YearMenu {
       this.hovered = hovered;
       this._draw();
     }
+    return hits.length > 0 ? hits[0].distance : -1;
   }
 
   /** Valide la cellule survolée (gâchette / clic). */

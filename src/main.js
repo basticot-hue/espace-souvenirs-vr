@@ -132,11 +132,12 @@ renderer.setAnimationLoop(() => {
   if (presenting) {
     const session = renderer.xr.getSession();
 
-    // Bouton B (droite) : ouvrir/fermer le menu d'années
+    // Bouton A (droite, xr-standard index 4) : ouvrir/fermer le menu d'années.
+    // A est libre depuis que la téléportation est passée sur la gâchette avant.
     let menuButton = false;
     for (const source of session.inputSources) {
       if (source.handedness === 'right' && source.gamepad) {
-        menuButton = !!source.gamepad.buttons[5]?.pressed;
+        menuButton = !!source.gamepad.buttons[4]?.pressed;
       }
     }
     if (menuButton && !menuButtonPrev) {
@@ -151,8 +152,10 @@ renderer.setAnimationLoop(() => {
     );
     interaction.update(dt, clock.elapsedTime);
 
+    // Rayon de visée visible uniquement quand le menu est ouvert
+    interaction.setPointerVisible(yearMenu.isOpen);
     if (yearMenu.isOpen && interaction.rightRay(menuRaycaster)) {
-      yearMenu.updateHover(menuRaycaster);
+      interaction.updatePointer(yearMenu.updateHover(menuRaycaster));
     }
   } else {
     fallback.update(dt);

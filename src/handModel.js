@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mediaUrl } from './media.js';
+import { CONFIG } from './config.js';
 
 // Main réaliste : modèle glTF riggé "generic-hand" du projet WebXR Input
 // Profiles (Apache-2.0), copié dans public/models/. L'API WebXR ne donne pas
@@ -30,10 +31,30 @@ const THUMB_FIST = {
   'thumb-phalanx-distal': 0.4,
 };
 
-// Calage du modèle sur l'espace "grip" de la manette (pose naturelle de la
-// main qui tient la manette) — réglé visuellement.
-const GRIP_POSITION = new THREE.Vector3(0, -0.015, 0.04);
-const GRIP_ROTATION = new THREE.Euler(-Math.PI / 2 + 0.4, 0, 0);
+// Calage du modèle sur l'espace "grip" de la manette.
+// L'espace grip n'a PAS la même orientation que l'espace caméra : un calage
+// validé sur le harnais de dev (mains devant la caméra) est donc faux en VR.
+// Valeurs par défaut dans CONFIG, surchargeables sans rebuild via l'URL :
+//   ?handrot=rx,ry,rz   (degrés)   ?handpos=x,y,z   (mètres)
+function readCalibration() {
+  const params = new URLSearchParams(location.search);
+  const parse = (key, fallback) => {
+    const raw = params.get(key);
+    if (!raw) return fallback;
+    const values = raw.split(',').map(Number);
+    return values.length === 3 && values.every((v) => Number.isFinite(v)) ? values : fallback;
+  };
+  return {
+    position: parse('handpos', CONFIG.handGripPosition),
+    rotationDeg: parse('handrot', CONFIG.handGripRotationDeg),
+  };
+}
+
+const CALIBRATION = readCalibration();
+const GRIP_POSITION = new THREE.Vector3(...CALIBRATION.position);
+const GRIP_ROTATION = new THREE.Euler(
+  ...CALIBRATION.rotationDeg.map(THREE.MathUtils.degToRad)
+);
 
 export function createHandModel(handedness) {
   const wrapper = new THREE.Group();
