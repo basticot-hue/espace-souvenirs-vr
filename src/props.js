@@ -483,3 +483,288 @@ export function aurora(rand) {
   }
   return group;
 }
+
+// ---------------------------------------------------------------------------
+// Lucioles féériques — présentes dans tous les biomes.
+// Nuage de points animé par shader : dérive douce + scintillement individuel
+// (chaque luciole s'allume et s'éteint à son propre rythme). Le champ renvoyé
+// expose une méthode update(elapsed) pour animer le temps du shader.
+// ---------------------------------------------------------------------------
+
+export function createFireflies(rand, opts = {}) {
+  const { count = 90, color = 0xffe6a0, area = 22, minHeight = 0.4, height = 4, size = 10 } = opts;
+  const positions = new Float32Array(count * 3);
+  const phases = new Float32Array(count);
+  const seeds = new Float32Array(count);
+  for (let i = 0; i < count; i++) {
+    const angle = rand() * Math.PI * 2;
+    const radius = Math.sqrt(rand()) * area;
+    positions[i * 3] = Math.cos(angle) * radius;
+    positions[i * 3 + 1] = minHeight + rand() * height;
+    positions[i * 3 + 2] = Math.sin(angle) * radius;
+    phases[i] = rand() * Math.PI * 2;
+    seeds[i] = 0.6 + rand() * 0.8;
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1));
+  geometry.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 1));
+  const material = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    uniforms: {
+      uTime: { value: 0 },
+      uColor: { value: new THREE.Color(color) },
+      uSize: { value: size },
+      uTex: { value: softTexture },
+    },
+    vertexShader: /* glsl */ `
+      attribute float aPhase;
+      attribute float aSeed;
+      uniform float uTime;
+      uniform float uSize;
+      varying float vTwinkle;
+      void main() {
+        vec3 p = position;
+        float t = uTime * aSeed;
+        // dérive lente et flottante
+        p.x += sin(t * 0.55 + aPhase) * 1.4;
+        p.y += sin(t * 0.9 + aPhase * 1.7) * 0.55;
+        p.z += cos(t * 0.5 + aPhase * 0.8) * 1.4;
+        vec4 mv = modelViewMatrix * vec4(p, 1.0);
+        // scintillement : la luciole s'éteint franchement par moments
+        float tw = sin(t * 2.1 + aPhase) * 0.5 + 0.5;
+        tw = smoothstep(0.2, 1.0, tw);
+        vTwinkle = tw;
+        // taille écran plafonnée : une luciole reste un petit point lumineux,
+        // même à faible distance (sinon halo additif géant)
+        float pt = uSize * (0.4 + tw * 0.6) * (40.0 / -mv.z);
+        gl_PointSize = clamp(pt, 1.5, 26.0);
+        gl_Position = projectionMatrix * mv;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uColor;
+      uniform sampler2D uTex;
+      varying float vTwinkle;
+      void main() {
+        float a = texture2D(uTex, gl_PointCoord).a;
+        gl_FragColor = vec4(uColor, a * vTwinkle);
+      }
+    `,
+  });
+  const points = new THREE.Points(geometry, material);
+  points.frustumCulled = false;
+  points.name = 'fireflies';
+  points.userData.fireflyMaterial = material;
+  return points;
+}
+
+// --- Relief lointain (silhouettes d'horizon, profondeur) ---
+
+export function reliefRing(rand, color, opts = {}) {
+  const { count = 20, radius = 100, height = 22, y = -4, spread = 0.25 } = opts;
+  // InstancedMesh : toute la couronne d'horizon en un seul draw call
+  const geometry = new THREE.ConeGeometry(1, 1, 5);
+  const mesh = new THREE.InstancedMesh(geometry, lambert(color), count);
+  const matrix = new THREE.Matrix4();
+  const position = new THREE.Vector3();
+  const quaternion = new THREE.Quaternion();
+  const euler = new THREE.Euler();
+  const scale = new THREE.Vector3();
+  for (let i = 0; i < count; i++) {
+    const angle = (i / count) * Math.PI * 2 + (rand() - 0.5) * spread * Math.PI;
+    const h = height * (0.55 + rand() * 0.9);
+    const w = h * (0.6 + rand() * 0.5);
+    const r = radius * (0.88 + rand() * 0.24);
+    position.set(Math.cos(angle) * r, y + h * 0.5, Math.sin(angle) * r);
+    euler.set(0, rand() * Math.PI, 0);
+    quaternion.setFromEuler(euler);
+    scale.set(w, h, w);
+    matrix.compose(position, quaternion, scale);
+    mesh.setMatrixAt(i, matrix);
+  }
+  mesh.instanceMatrix.needsUpdate = true;
+  return mesh;
+}
+
+// --- Sol détaillé : cailloux instanciés (peu coûteux) ---
+
+export function pebbleField(rand, count, color, area) {
+  const geometry = new THREE.DodecahedronGeometry(0.12, 0);
+  const mesh = new THREE.InstancedMesh(geometry, lambert(color), count);
+  const matrix = new THREE.Matrix4();
+  const position = new THREE.Vector3();
+  const quaternion = new THREE.Quaternion();
+  const euler = new THREE.Euler();
+  const scale = new THREE.Vector3();
+  for (let i = 0; i < count; i++) {
+    const angle = rand() * Math.PI * 2;
+    const radius = Math.sqrt(rand()) * area;
+    const s = 0.4 + rand() * 1.1;
+    position.set(Math.cos(angle) * radius, s * 0.06, Math.sin(angle) * radius);
+    euler.set(rand() * Math.PI, rand() * Math.PI, rand() * Math.PI);
+    quaternion.setFromEuler(euler);
+    scale.set(s, s * 0.5, s);
+    matrix.compose(position, quaternion, scale);
+    mesh.setMatrixAt(i, matrix);
+  }
+  mesh.instanceMatrix.needsUpdate = true;
+  return mesh;
+}
+
+// --- Sous-bois : fougères, champignons lumineux, troncs couchés ---
+
+export function fern(rand, color = 0x2e6b3d) {
+  const group = new THREE.Group();
+  const fronds = 4 + Math.floor(rand() * 3);
+  for (let i = 0; i < fronds; i++) {
+    const angle = (i / fronds) * Math.PI * 2;
+    const length = 0.35 + rand() * 0.35;
+    const frond = new THREE.Mesh(new THREE.ConeGeometry(0.09, length, 4), lambert(color));
+    frond.scale.z = 0.25;
+    frond.position.set(Math.cos(angle) * 0.1, length * 0.4, Math.sin(angle) * 0.1);
+    frond.rotation.z = 0.8;
+    frond.rotation.y = angle;
+    group.add(frond);
+  }
+  return group;
+}
+
+export function mushroom(rand, capColor = 0xff6a7a) {
+  const group = new THREE.Group();
+  const stemHeight = 0.12 + rand() * 0.2;
+  const stem = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.03, 0.04, stemHeight, 6), lambert(0xe8dcc4));
+  stem.position.y = stemHeight / 2;
+  group.add(stem);
+  const cap = new THREE.Mesh(
+    new THREE.SphereGeometry(0.09 + rand() * 0.06, 8, 5, 0, Math.PI * 2, 0, Math.PI / 2),
+    lambert(capColor, { emissive: capColor, emissiveIntensity: 0.55 })
+  );
+  cap.position.y = stemHeight;
+  group.add(cap);
+  const glow = glowSprite(capColor, 0.5, 0.4);
+  glow.position.y = stemHeight;
+  group.add(glow);
+  return group;
+}
+
+export function fallenLog(rand, color = 0x4a3527) {
+  const length = 1.4 + rand() * 1.6;
+  const log = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.16, 0.2, length, 7), lambert(color));
+  log.rotation.z = Math.PI / 2;
+  log.rotation.y = rand() * Math.PI;
+  log.position.y = 0.18;
+  return log;
+}
+
+// --- Glace : arches et flèches ---
+
+export function iceArch(rand) {
+  const group = new THREE.Group();
+  const width = 2 + rand() * 1.5;
+  const height = 2.2 + rand() * 1.8;
+  const mat = lambert(0xcfe8f5, { transparent: true, opacity: 0.9, emissive: 0x3d6b8c, emissiveIntensity: 0.3 });
+  for (const side of [-1, 1]) {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.5, height, 0.6), mat);
+    leg.position.set(side * width / 2, height / 2, 0);
+    leg.rotation.z = side * 0.12;
+    group.add(leg);
+  }
+  const top = new THREE.Mesh(new THREE.BoxGeometry(width + 0.6, 0.5, 0.6), mat);
+  top.position.y = height;
+  group.add(top);
+  return group;
+}
+
+export function iceSpire(rand) {
+  const height = 1.6 + rand() * 2.4;
+  const spire = new THREE.Mesh(
+    new THREE.ConeGeometry(0.3 + rand() * 0.2, height, 6),
+    lambert(0xbfe6ff, { transparent: true, opacity: 0.92, emissive: 0x4a8ccc, emissiveIntensity: 0.35 })
+  );
+  spire.position.y = height / 2;
+  spire.rotation.z = (rand() - 0.5) * 0.2;
+  return spire;
+}
+
+// --- Désert : arche de grès, buisson sec ---
+
+export function rockArch(rand, color = 0xb0602e) {
+  const group = new THREE.Group();
+  const span = 3 + rand() * 2;
+  const height = 3 + rand() * 2;
+  const thickness = 0.7 + rand() * 0.4;
+  for (const side of [-1, 1]) {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(thickness, height, thickness), lambert(color));
+    leg.position.set(side * span / 2, height / 2, 0);
+    leg.rotation.z = side * 0.08;
+    group.add(leg);
+  }
+  const arch = new THREE.Mesh(
+    new THREE.TorusGeometry(span / 2, thickness / 2, 5, 12, Math.PI),
+    lambert(color)
+  );
+  arch.position.y = height;
+  group.add(arch);
+  return group;
+}
+
+export function deadBush(rand, color = 0x7a5c3d) {
+  const group = new THREE.Group();
+  const twigs = 5 + Math.floor(rand() * 5);
+  for (let i = 0; i < twigs; i++) {
+    const length = 0.3 + rand() * 0.5;
+    const twig = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.02, length, 4), lambert(color));
+    twig.position.y = length / 2;
+    twig.rotation.z = (rand() - 0.5) * 1.4;
+    twig.rotation.y = rand() * Math.PI * 2;
+    group.add(twig);
+  }
+  return group;
+}
+
+// --- Céleste : pilier de lumière ---
+
+export function lightPillar(rand, color = 0xd0b0ff) {
+  const height = 8 + rand() * 8;
+  const pillar = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.25, 0.5, height, 8, 1, true),
+    new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0.22,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
+    })
+  );
+  pillar.position.y = height / 2;
+  return pillar;
+}
+
+// --- Récif : étoile de mer ---
+
+export function starfish(rand) {
+  const colors = [0xff7a5c, 0xffb35c, 0xff5c8c];
+  const color = colors[Math.floor(rand() * colors.length)];
+  const group = new THREE.Group();
+  const arms = 5;
+  for (let i = 0; i < arms; i++) {
+    const angle = (i / arms) * Math.PI * 2;
+    const arm = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.32, 4), lambert(color));
+    arm.rotation.x = -Math.PI / 2;
+    arm.position.set(Math.cos(angle) * 0.14, 0.04, Math.sin(angle) * 0.14);
+    arm.rotation.z = angle;
+    group.add(arm);
+  }
+  const center = new THREE.Mesh(new THREE.SphereGeometry(0.08, 6, 5), lambert(color));
+  center.position.y = 0.05;
+  center.scale.y = 0.5;
+  group.add(center);
+  return group;
+}

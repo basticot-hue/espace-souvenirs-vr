@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { softTexture, glowSprite } from './props.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { softTexture, glowSprite, createFireflies } from './props.js';
 
 // Génération d'un monde-année, pilotée par une définition de biome
 // (voir biomes.js) : ciel, brouillard, terrain, nuages, particules communs,
@@ -92,6 +93,57 @@ function createTerrain(terrain) {
   return terrainMesh;
 }
 
+// Fusionne les props statiques opaques par signature de matériau en un seul
+// mesh chacun : divise fortement le nombre de draw calls (indispensable pour
+// tenir 72/90 fps sur Quest avec des mondes fournis). N'inclut PAS les objets
+// transparents/additifs (glace, eau, lave, cristaux additifs), les sprites,
+// les points (lucioles, particules), les InstancedMesh, ni ce qui flotte
+// (îles célestes animées). Le rendu visuel reste identique.
+function mergeStaticProps(group) {
+  group.updateMatrixWorld(true);
+  const buckets = new Map();
+  const toRemove = [];
+  group.traverse((obj) => {
+    if (!obj.isMesh || obj.isInstancedMesh) return;
+    if (obj.name === 'ground' || obj.name === 'sky') return;
+    const m = obj.material;
+    if (!m || m.transparent || m.blending !== THREE.NormalBlending) return;
+    const geo = obj.geometry;
+    if (!geo?.attributes.position || !geo.attributes.uv || !geo.attributes.normal) return;
+    // exclure tout ce qui est sous un parent flottant (animé)
+    let p = obj;
+    let floating = false;
+    while (p && p !== group) {
+      if (p.userData.float) { floating = true; break; }
+      p = p.parent;
+    }
+    if (floating) return;
+    const emissive = m.emissive ? m.emissive.getHexString() : 'none';
+    const key = `${m.type}|${m.color.getHexString()}|${emissive}|${m.side}|${m.flatShading ? 1 : 0}`;
+    if (!buckets.has(key)) buckets.set(key, { material: m, geometries: [], materials: [] });
+    const bucket = buckets.get(key);
+    const clone = geo.clone();
+    clone.applyMatrix4(obj.matrixWorld);
+    bucket.geometries.push(clone);
+    bucket.materials.push(m);
+    toRemove.push(obj);
+  });
+  for (const obj of toRemove) obj.parent?.remove(obj);
+  for (const bucket of buckets.values()) {
+    if (bucket.geometries.length === 0) continue;
+    const merged = mergeGeometries(bucket.geometries, false);
+    bucket.geometries.forEach((g) => g.dispose());
+    if (!merged) continue;
+    const mesh = new THREE.Mesh(merged, bucket.material);
+    mesh.matrixAutoUpdate = false;
+    group.add(mesh);
+    // libérer les matériaux originaux redondants (on n'en garde qu'un par bucket)
+    for (const mat of bucket.materials) {
+      if (mat !== bucket.material) mat.dispose();
+    }
+  }
+}
+
 export function createWorld(scene, biome, seed) {
   const rand = mulberry32(seed);
   const group = new THREE.Group();
@@ -142,6 +194,9 @@ export function createWorld(scene, biome, seed) {
   // Props spécifiques du biome
   biome.build(group, rand);
 
+  // Fusion des props statiques opaques → beaucoup moins de draw calls
+  mergeStaticProps(group);
+
   // Particules d'ambiance (pollen, neige, cendres, lucioles, embruns…)
   const particlesConfig = biome.particles;
   const count = particlesConfig.count;
@@ -167,6 +222,11 @@ export function createWorld(scene, biome, seed) {
   }));
   group.add(particles);
 
+  // Lucioles féériques — présentes dans tous les mondes (teinte par biome)
+  const fireflies = createFireflies(rand, biome.fireflies);
+  group.add(fireflies);
+  const fireflyMaterial = fireflies.userData.fireflyMaterial;
+
   scene.add(group);
 
   const floaters = [];
@@ -187,6 +247,7 @@ export function createWorld(scene, biome, seed) {
         if (array[i * 3] > 20) array[i * 3] = -20;
       }
       particleGeometry.attributes.position.needsUpdate = true;
+      fireflyMaterial.uniforms.uTime.value = elapsed;
       for (const floater of floaters) {
         const f = floater.userData.float;
         floater.position.y = f.base + Math.sin(elapsed * 0.4 + f.phase) * f.amp;
