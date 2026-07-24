@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Souvenirs — Import Google Photos</title>
+  <style>
+    :root { color-scheme: dark; }
+    body {
+      margin: 0; min-height: 100vh;
+      background: radial-gradient(1200px 800px at 50% -10%, #14224a, #05070f 70%);
+      color: #e6ecf7; font-family: system-ui, -apple-system, sans-serif;
+      display: flex; justify-content: center;
+    }
+    main { width: 100%; max-width: 560px; padding: 32px 20px 80px; }
+    h1 { font-size: 22px; font-weight: 650; letter-spacing: 0.02em; margin: 0 0 4px; }
+    .sub { color: #93a4c8; font-size: 14px; margin: 0 0 28px; line-height: 1.5; }
+    .card {
+      background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 16px; padding: 20px; margin-bottom: 18px;
+    }
+    .card h2 { font-size: 15px; margin: 0 0 14px; color: #cdd9f2; font-weight: 600; }
+    label { display: block; font-size: 13px; color: #93a4c8; margin: 12px 0 5px; }
+    input {
+      width: 100%; box-sizing: border-box; padding: 11px 13px;
+      background: rgba(0,0,0,0.35); border: 1px solid rgba(255,255,255,0.12);
+      border-radius: 10px; color: #e6ecf7; font-size: 15px;
+    }
+    button {
+      appearance: none; border: none; cursor: pointer; font-size: 15px; font-weight: 600;
+      padding: 12px 18px; border-radius: 10px; margin-top: 14px;
+      background: #4f7cff; color: white; transition: background 0.15s, opacity 0.15s;
+    }
+    button:hover { background: #3f6bef; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button.secondary { background: rgba(255,255,255,0.1); }
+    button.secondary:hover { background: rgba(255,255,255,0.16); }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    .muted { color: #7f90b4; font-size: 13px; }
+    .hidden { display: none !important; }
+    .pill { font-size: 12px; padding: 3px 9px; border-radius: 999px; background: rgba(90,200,140,0.18); color: #7fe0a8; }
+    progress { width: 100%; height: 10px; border-radius: 6px; margin-top: 14px; }
+    #log {
+      margin-top: 14px; font-size: 13px; line-height: 1.7; max-height: 260px; overflow-y: auto;
+      font-family: ui-monospace, monospace; color: #b7c4e0;
+    }
+    #log .ok { color: #7fe0a8; }
+    #log .skip { color: #d9c47a; }
+    #log .err { color: #ff8f8f; }
+    a { color: #8fb0ff; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>✦ Import des souvenirs</h1>
+    <p class="sub">
+      Depuis un PC ou un téléphone (hors casque) : connecte-toi, choisis tes photos et
+      vidéos dans Google Photos, elles seront téléchargées et rangées durablement.
+      Le casque lit ensuite uniquement ces souvenirs. Relançable à tout moment.
+    </p>
+
+    <!-- Étape 1 : connexion Supabase -->
+    <section class="card" id="auth-card">
+      <h2>1 · Connexion</h2>
+      <div id="auth-form">
+        <label for="email">E-mail</label>
+        <input id="email" type="email" autocomplete="username" />
+        <label for="password">Mot de passe</label>
+        <input id="password" type="password" autocomplete="current-password" />
+        <div class="row">
+          <button id="login-btn">Se connecter</button>
+          <span class="muted" id="auth-msg"></span>
+        </div>
+      </div>
+      <div id="auth-done" class="hidden row">
+        <span class="pill">Connecté</span>
+        <span class="muted" id="auth-email"></span>
+        <button class="secondary" id="logout-btn" style="margin-left:auto">Déconnexion</button>
+      </div>
+    </section>
+
+    <!-- Étape 2 : import Google Photos -->
+    <section class="card hidden" id="import-card">
+      <h2>2 · Photos &amp; vidéos (Google Photos)</h2>
+      <p class="muted" id="google-config-warn hidden"></p>
+      <div class="row">
+        <button id="pick-btn">Choisir des photos / vidéos</button>
+        <span class="muted" id="import-status"></span>
+      </div>
+      <progress id="import-progress" class="hidden" max="100" value="0"></progress>
+      <div id="log"></div>
+    </section>
+
+    <section class="card hidden" id="audio-card">
+      <h2>3 · Sons (import manuel)</h2>
+      <p class="muted">Les souvenirs sonores ne passent pas par Google Photos. Cet import
+      sera ajouté dans une prochaine étape.</p>
+    </section>
+  </main>
+
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <script type="module" src="/src/import.js"></script>
+</body>
+</html>

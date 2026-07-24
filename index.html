@@ -26,6 +26,28 @@
     }
     /* VRButton de three.js : recalé en bas au centre */
     #vr-button button { font-family: system-ui, sans-serif !important; }
+    /* Widget de compte, coin bas-gauche (page 2D, hors session VR) */
+    #account {
+      position: fixed; left: 14px; bottom: 14px;
+      font-family: system-ui, sans-serif; color: #cdd9f2; font-size: 13px;
+      pointer-events: auto;
+    }
+    #account .account-row { display: flex; align-items: center; gap: 10px; }
+    #account-status { opacity: 0.75; }
+    #account-status.live { color: #7fe0a8; opacity: 1; }
+    #account button {
+      appearance: none; border: 1px solid rgba(255,255,255,0.2);
+      background: rgba(255,255,255,0.08); color: #cdd9f2;
+      padding: 5px 11px; border-radius: 8px; font-size: 12px; cursor: pointer;
+    }
+    #account button:hover { background: rgba(255,255,255,0.16); }
+    #account-form { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; max-width: 340px; }
+    #account-form input {
+      padding: 7px 10px; border-radius: 8px; font-size: 13px;
+      background: rgba(0,0,0,0.4); border: 1px solid rgba(255,255,255,0.15); color: #e6ecf7;
+    }
+    #account-msg { font-size: 12px; opacity: 0.8; width: 100%; }
+    .hidden { display: none !important; }
   </style>
 </head>
 <body>
@@ -44,6 +66,18 @@
     </p>
   </div>
   <div id="crosshair"></div>
+  <div id="account">
+    <div class="account-row">
+      <span id="account-status">…</span>
+      <button id="account-toggle">Se connecter</button>
+    </div>
+    <div id="account-form" class="hidden">
+      <input id="account-email" type="email" placeholder="E-mail" autocomplete="username" />
+      <input id="account-password" type="password" placeholder="Mot de passe" autocomplete="current-password" />
+      <button id="account-submit">Valider</button>
+      <span id="account-msg"></span>
+    </div>
+  </div>
   <div id="vr-button"></div>
   <script type="module" src="/src/main.js"></script>
 </body>

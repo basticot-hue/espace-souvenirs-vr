@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
 import { CONFIG } from './config.js';
-import { generateTestMemories, mostPopulatedYear } from './testData.js';
+import { mostPopulatedYear } from './testData.js';
 import { WorldManager } from './worldManager.js';
 import { YearMenu } from './yearMenu.js';
 import { SkyScreen } from './skyScreen.js';
@@ -9,6 +9,8 @@ import { Interaction } from './interaction.js';
 import { Locomotion } from './locomotion.js';
 import { FallbackControls } from './fallbackControls.js';
 import { AudioManager } from './media.js';
+import { loadMemories, persistVisited } from './memoriesSource.js';
+import { initAccount } from './account.js';
 
 // --- Rendu ---
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -38,7 +40,9 @@ document.body.addEventListener('pointerdown', () => audioManager.unlock(), { cap
 renderer.xr.addEventListener('sessionstart', () => audioManager.unlock());
 
 // --- Mondes par année ---
-const memories = generateTestMemories();
+// Souvenirs réels (Supabase) si connecté, sinon données de test.
+const { source, memories } = await loadMemories();
+initAccount(source, memories.length);
 const worldManager = new WorldManager(scene, camera, rig, memories, audioManager, null, null);
 worldManager.loadYear(mostPopulatedYear(memories));
 
@@ -46,6 +50,8 @@ worldManager.loadYear(mostPopulatedYear(memories));
 const skyScreen = new SkyScreen(scene, camera, audioManager);
 
 function handleRelease(orb, velocity) {
+  // L'orbe a été consultée (agrippée puis relâchée) → persiste « visité »
+  if (source === 'supabase') persistVisited(orb.memory);
   const isThrow =
     velocity.y >= CONFIG.throwMinUpVelocity && velocity.length() >= CONFIG.throwMinSpeed;
   if (isThrow) {
